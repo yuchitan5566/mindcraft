@@ -264,15 +264,26 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
             
         });
 
-		socket.on('send-message', (agentName, data) => {
-			if (!agent_connections[agentName]) {
+		socket.on('send-message', (agentName, data, callback) => {
+            const reply = typeof callback === 'function' ? callback : () => {};
+            const from = typeof data?.from === 'string' ? data.from.trim() : '';
+            // the bot treats 'system' as its own internal prompt and bot names as other bots
+            if (!from || from === 'system' || Object.hasOwn(agent_connections, from)) {
+                reply({ success: false, error: `The name '${from}' is not allowed.` });
+                return;
+            }
+			if (!agent_connections[agentName]?.socket) {
 				console.warn(`Agent ${agentName} not in game, cannot send message via MindServer.`);
+                reply({ success: false, error: `${agentName} is not in game.` });
                 return;
 			}
+            io.emit('user-message', agentName, { from, message: data.message });
 			try {
-                agent_connections[agentName].socket.emit('send-message', data);
+                agent_connections[agentName].socket.emit('send-message', { from, message: data.message });
+                reply({ success: true });
 			} catch (error) {
 				console.error('Error: ', error);
+                reply({ success: false, error: 'Failed to deliver the message.' });
 			}
 		});
 
