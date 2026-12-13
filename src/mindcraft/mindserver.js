@@ -264,31 +264,47 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
             
         });
 
-		socket.on('send-message', (agentName, data, callback) => {
+		socket.on('send-message', (agentName, data) => {
+			if (!agent_connections[agentName]) {
+				console.warn(`Agent ${agentName} not in game, cannot send message via MindServer.`);
+                return;
+			}
+			try {
+                agent_connections[agentName].socket.emit('send-message', data);
+			} catch (error) {
+				console.error('Error: ', error);
+			}
+		});
+
+        // Chat room: messages go to the one running bot, without naming it
+        socket.on('room-message', (data, callback) => {
             const reply = typeof callback === 'function' ? callback : () => {};
             const from = typeof data?.from === 'string' ? data.from.trim() : '';
+            const message = typeof data?.message === 'string' ? data.message.trim() : '';
             // the bot treats 'system' as its own internal prompt and bot names as other bots
             if (!from || from === 'system' || Object.hasOwn(agent_connections, from)) {
                 reply({ success: false, error: `The name '${from}' is not allowed.` });
                 return;
             }
-			if (!agent_connections[agentName]?.socket) {
-				console.warn(`Agent ${agentName} not in game, cannot send message via MindServer.`);
-                reply({ success: false, error: `${agentName} is not in game.` });
+            if (!message) {
+                reply({ success: false, error: 'The message is empty.' });
                 return;
-			}
-            io.emit('user-message', agentName, { from, message: data.message });
-			try {
-                agent_connections[agentName].socket.emit('send-message', { from, message: data.message });
-                reply({ success: true });
-			} catch (error) {
-				console.error('Error: ', error);
-                reply({ success: false, error: 'Failed to deliver the message.' });
-			}
-		});
+            }
+            const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
+            if (running.length !== 1) {
+                reply({ success: false, error: running.length === 0 ? 'The AI agent is not running.' : 'More than one AI agent is running.' });
+                return;
+            }
+            io.emit('room-message', { from, message });
+            running[0].socket.emit('send-message', { from, message });
+            reply({ success: true });
+        });
 
+        // bot replies go only to listeners (the built-in web UI), not to chat room clients
         socket.on('bot-output', (agentName, message) => {
-            io.emit('bot-output', agentName, message);
+            for (const listener of agent_listeners) {
+                listener.emit('bot-output', agentName, message);
+            }
         });
 
         socket.on('listen-to-agents', () => {
