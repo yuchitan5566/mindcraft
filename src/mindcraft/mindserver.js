@@ -45,10 +45,19 @@ export function logoutAgent(agentName) {
 }
 
 // Initialize the server
-export function createMindServer(host_public = false, port = 8080) {
+export function createMindServer(host_public = false, port = 8080, frontend_origins = []) {
     const app = express();
     server = http.createServer(app);
-    io = new Server(server);
+    const allowed_origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, ...frontend_origins];
+    io = new Server(server, {
+        cors: { origin: frontend_origins },
+        // CORS does not apply to WebSocket connections, so any website open in the browser could
+        // otherwise connect. Browsers always send Origin; bot processes (Node clients) send none.
+        allowRequest: (req, callback) => {
+            const origin = req.headers.origin;
+            callback(null, !origin || allowed_origins.includes(origin));
+        },
+    });
 
     // Serve static files
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
