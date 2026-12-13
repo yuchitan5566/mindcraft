@@ -7,6 +7,7 @@ import { plugin as pvp } from 'mineflayer-pvp';
 import { plugin as collectblock } from 'mineflayer-collectblock';
 import { plugin as autoEat } from 'mineflayer-auto-eat';
 import plugin from 'mineflayer-armor-manager';
+import { createMockBot } from './mock_minecraft.js';
 const armorManager = plugin;
 let mc_version = settings.minecraft_version;
 let mcdata = null;
@@ -52,7 +53,22 @@ export const WOOL_COLORS = [
 ]
 
 
+function loadGameDataOnLogin(bot) {
+    bot.once('login', () => {
+        mc_version = bot.version;
+        mcdata = minecraftData(mc_version);
+        Item = prismarine_items(mc_version);
+    });
+}
+
 export function initBot(username) {
+    if (settings.mock_minecraft) {
+        console.log(`${username} is using a simulated world instead of a minecraft server.`);
+        const bot = createMockBot(username, settings.minecraft_version);
+        loadGameDataOnLogin(bot);
+        return bot;
+    }
+
     const options = {
         username: username,
         host: settings.host,
@@ -123,11 +139,7 @@ export function initBot(username) {
         bot.acceptResourcePack();
     });
 
-    bot.once('login', () => {
-        mc_version = bot.version;
-        mcdata = minecraftData(mc_version);
-        Item = prismarine_items(mc_version);
-    });
+    loadGameDataOnLogin(bot);
 
     return bot;
 }

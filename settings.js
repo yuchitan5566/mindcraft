@@ -8,6 +8,7 @@ const settings = {
     "mindserver_port": 8080,
     "auto_open_ui": true, // opens UI in browser on startup
     "frontend_origins": ["http://localhost:5173"], // browser origins (besides the built-in UI) allowed to connect to the mindserver
+    "mock_minecraft": false, // run bots in a simulated world instead of connecting to a minecraft server
     
     "base_profile": "assistant", // survival, assistant, creative, or god_mode
     "profiles": [

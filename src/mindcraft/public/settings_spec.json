@@ -112,6 +112,11 @@
         "description": "Whether to publicly chat messages to and from other bots",
         "default": true
     },
+    "mock_minecraft": {
+        "type": "boolean",
+        "description": "Whether to run the bot in a simulated world instead of connecting to a minecraft server",
+        "default": false
+    },
     "render_bot_view": {
         "type": "boolean",
         "description": "Whether to render bot view for user observation. Does not give bot vision.",
