@@ -7,9 +7,9 @@ This repository is the backend: a fork of [mindcraft](https://github.com/mindcra
 ## How the pieces fit
 
 ```
-Chat room frontend (teammate's)      Built-in web UI (admin)
-            │                                 │
-            └──────────── socket.io ──────────┤
+              Chat room frontend (teammate's)
+                                              │
+                                          socket.io
                                               ▼
                               Control server (MindServer)
                                               │
@@ -23,11 +23,15 @@ Chat room frontend (teammate's)      Built-in web UI (admin)
 
 **One AI agent runs at a time.** Chat room messages therefore never name an agent; the control server delivers them to the running one.
 
-**The chat room carries only people's messages.** Agent replies are not sent to chat room clients; only the admin web UI shows them.
+**The chat room carries only people's messages.** Agent replies are not sent to chat room clients; they show only in the terminal running the control server.
 
-**Local development uses a simulated world.** No Minecraft game or server is installed on development machines, and running third-party server code locally was ruled out. The simulation replaces only the agent's Minecraft connection and keeps changing like the game, so the AI sees a believable, moving world; actions in the world fail.
+**Web pages are disabled.** The control server answers every web request except `GET /queue`, including the original admin web UI, with 404; besides that, only socket.io connections (chat room and bot processes) work. Agents are started and stopped by restarting the control server.
 
-**Everything stays on localhost.** The control server has no login, so anyone who can reach it controls the agent. Only the built-in web UI and the origins listed in settings may connect from a browser.
+**The bot handles chat room instructions one at a time, highest token first.** Instructions wait in a queue in the control server's memory (lost on restart). The control server sends the next one only after the bot has finished the previous one; an empty queue is checked again every 5 seconds. The original behavior of dropping an answer in progress when a newer message arrives, and answering all of them together, is removed. The bot's prompt asks it to start each reply with the chat room user it is reacting to. Messages typed in the Minecraft game itself bypass the queue.
+
+**Local development uses a simulated world.** No Minecraft game or server is installed on development machines, and running third-party server code locally was ruled out. The simulation replaces only the agent's Minecraft connection and keeps changing like the game, so the AI sees a believable, moving world; actions in the world fail. The same flag (`npm run start:mock`) also replaces the AI model: no Gemini call is made, and every reply is "Hello <name>" for the sender of the latest chat message.
+
+**Only the chat room is public, through ngrok.** The Minecraft server and the control server run on one computer and listen on localhost only; ngrok gives browsers an HTTPS address for the control server. The control server has no login, so connections that come through ngrok (they carry `X-Forwarded-For`) may only send `room-message`; every other event is dropped. Only the origins listed in settings may connect from a browser.
 
 **Gemini is the AI model.** The team's API key is for Gemini.
 
@@ -37,12 +41,19 @@ Chat room frontend (teammate's)      Built-in web UI (admin)
 
 ## Current status
 
-- **Repository**: all work is on the local `develop` branch, which still tracks the original project's `develop`; nothing has been pushed. Where to publish is not decided yet; a public GitHub fork is the preferred option (no business secrets, and "Sync fork" keeps upstream updates easy).
-- **Verified by running**: the agent starts in the simulated world and answers through Gemini.
-- **Not yet verified**: chat room ↔ control server end to end (`room-message` send, broadcast to two clients, refusals), refusal of other browser origins, and reconnection after a control server restart.
-- **Test chat room** (`../mindcraft-chat`): not under git; restyled like Twitch chat (left-aligned `Name: message`, one color per name), not yet linted or viewed after that change.
+- **Repository**: `develop` is pushed to the public fork github.com/yuchitan5566/mindcraft (`origin`); the original project is `upstream`. Keep business secrets and company details (keys, IPs) out of committed files.
+- **Verified by running** (`npm run start:mock`, simulated chat room users): `room-message` broadcast to four clients, all refusals, the instruction queue order (highest token first, ties by arrival) and one-at-a-time handling, the mock AI model, and 404 for web pages.
+- **Not yet verified**: anything through ngrok (chat-only connections, `policy.yml`, the browser warning page), the "Reacting to" prompt with real Gemini, refusal of other browser origins, and reconnection after a control server restart.
+- **Test chat room** (`../mindcraft-chat`): not under git; still sends messages without `type`, so the control server refuses them until it is updated.
 - **Expected install warning**: patch-package reports a version mismatch for `minecraft-data`; the patch still applies. It cannot be pinned to the patch's version because mineflayer 4.33.0 needs a newer `minecraft-data`.
 - **Known risk left as is**: with `speak` on and the `system` voice, the agent's text is passed to a shell command. Keep `speak` off.
+- **To do: ngrok IP restriction** (only company IPs may reach the control server)
+  1. Confirm the free ngrok plan includes the `restrict-ips` traffic policy action; the free plan limits page does not say.
+  2. Done: the company IPs are in `policy.yml`, which is git-ignored so they never reach this public repository; copy it to the computer running ngrok.
+  3. Confirm every chat room user is on the office network or on a VPN that sends traffic out through that IP.
+  4. Done: `policy.yml` (git-ignored, so company IPs stay out of a public fork) allows only the company IPv4 addresses. ngrok also accepts IPv6, so a user who reaches it over IPv6 gets 403.
+  5. Run `ngrok http 8080 --traffic-policy-file policy.yml` from this directory (flag confirmed in ngrok's CLI docs).
+  6. Check: the chat page connects from the office network and is refused (403) from a phone on mobile data.
 
 ## Chat room API (for frontend developers)
 
@@ -57,17 +68,17 @@ const socket = io('http://localhost:8080')
 ```
 
 - The address is the control server's port (`mindserver_port` in `settings.js`, default `8080`).
-- The control server accepts browser connections only from the built-in web UI and the origins in `frontend_origins` in `settings.js` (default `http://localhost:5173`). Add your dev server's origin there, e.g. `http://localhost:3000`, or the connection is refused and socket.io-client reports `connect_error`.
+- The control server accepts browser connections only from the origins in `frontend_origins` in `settings.js` (default `http://localhost:5173`). Add your dev server's origin there, e.g. `http://localhost:3000`, or the connection is refused and socket.io-client reports `connect_error`.
 - socket.io-client reconnects automatically after the control server restarts; use its `connect` and `disconnect` events to show connection status.
 
 ### Event: `room-message`
 
-The only event a chat room needs. It works in both directions and never names an AI agent; the control server delivers each message to the one running agent.
+The only event a chat room needs. It works in both directions and never names an AI agent. A `chat` message is only shown to people; an `instruction` also goes into the queue for the one running agent.
 
 **Send** (frontend → control server):
 
 ```js
-socket.emit('room-message', { from: 'Amy', message: 'hi' }, (res) => {
+socket.emit('room-message', { from: 'Amy', message: 'build a house', type: 'instruction', token: 30 }, (res) => {
   if (!res.success) showError(res.error)
 })
 ```
@@ -76,26 +87,50 @@ socket.emit('room-message', { from: 'Amy', message: 'hi' }, (res) => {
 |---|---|---|
 | `from` | string | the sender's display name |
 | `message` | string | the message text |
+| `type` | `'chat'` or `'instruction'` | `chat`: a normal chat message, never sent to the bot. `instruction`: queued for the bot |
+| `token` | number, 0 or more | tokens spent on an instruction; the highest is handled first. Ignored for `chat` (broadcast as `0`) |
 
-Both are trimmed of surrounding spaces. The third argument is a callback the control server calls once with the result:
+`from` and `message` are trimmed of surrounding spaces. The third argument is a callback the control server calls once with the result:
 
 | Result | When |
 |---|---|
-| `{ success: true }` | delivered to the agent and broadcast to everyone |
+| `{ success: true }` | broadcast to everyone (and, for an instruction, queued) |
+| `{ success: false, error: "The type must be 'chat' or 'instruction'." }` | `type` is anything else |
+| `{ success: false, error: 'The token must be a number of 0 or more.' }` | an instruction's `token` is missing, not a number, or negative |
 | `{ success: false, error: "The name '<from>' is not allowed." }` | `from` is empty, `system`, or exactly an agent's name (e.g. `andy`) |
 | `{ success: false, error: 'The message is empty.' }` | `message` is empty |
-| `{ success: false, error: 'The AI agent is not running.' }` | no agent is in the game yet |
-| `{ success: false, error: 'More than one AI agent is running.' }` | several agents are in the game |
+| `{ success: false, error: 'The message is longer than 500 characters.' }` | `message` is over 500 characters |
+
+Instructions are accepted even when no agent is running; they wait in the queue until one is.
 
 **Receive** (control server → every connected client):
 
 ```js
-socket.on('room-message', ({ from, message }) => {
-  addToMessageList(from, message)
+socket.on('room-message', ({ from, message, type, token }) => {
+  addToMessageList({ from, message, type, token })
 })
 ```
 
-Every accepted message is broadcast to all connected clients, **including the sender**. Display messages from this event rather than adding your own message locally, or the sender sees it twice.
+| Field | Type | Meaning |
+|---|---|---|
+| `from` | string | the sender's display name |
+| `message` | string | the message text |
+| `type` | `'chat'` or `'instruction'` | style the message by it |
+| `token` | number | tokens the sender spent on the instruction; always `0` for `chat` |
+
+Every accepted message, `chat` and `instruction` alike, is broadcast to all connected clients, **including the sender**. Display messages from this event rather than adding your own message locally, or the sender sees it twice.
+
+### REST: `GET /queue`
+
+Returns every instruction still waiting for the bot, lowest token first (equal tokens: earliest first). The instruction the bot is working on has already left the queue.
+
+```js
+const res = await fetch('https://<ngrok-url>/queue', { headers: { 'ngrok-skip-browser-warning': '1' } })
+const queue = await res.json()
+// [{ from: 'Bob', message: 'dig a hole', token: 5 }, { from: 'Amy', message: 'build a house', token: 30 }]
+```
+
+The `ngrok-skip-browser-warning` header is needed on ngrok's free plan, which otherwise answers a browser's request with a warning page. Only browser origins in `frontend_origins` may read the response.
 
 ### What the frontend will not get
 
@@ -103,7 +138,7 @@ Every accepted message is broadcast to all connected clients, **including the se
 - **History.** A client sees only messages sent while it is connected; there is no "load earlier messages".
 - **Identity checks.** Names are not unique or verified; two people can use the same name.
 
-The control server also sends other events, such as `agents-status`, to every client; a chat room can ignore them. Don't emit any event other than `room-message`: the rest are admin controls for the built-in web UI.
+The control server also sends other events, such as `agents-status`, to every client; a chat room can ignore them. Don't emit any event other than `room-message`: the rest are admin controls from the original mindcraft.
 
 ## License
 
