@@ -61,12 +61,14 @@ class MindServerProxy {
             this.agent.cleanKill();
         });
 		
-        this.socket.on('send-message', (data) => {
+        // done() tells the control server's instruction queue that this message is fully handled
+        this.socket.on('send-message', async (data, done) => {
             try {
-                this.agent.respondFunc(data.from, data.message);
+                await this.agent.respondFunc(data.from, data.message);
             } catch (error) {
                 console.error('Error: ', JSON.stringify(error, Object.getOwnPropertyNames(error)));
             }
+            if (typeof done === 'function') done();
         });
 
         this.socket.on('get-full-state', (callback) => {

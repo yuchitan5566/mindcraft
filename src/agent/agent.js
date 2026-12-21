@@ -170,7 +170,7 @@ export class Agent {
                 }
                 else {
                     let translation = await handleEnglishTranslation(message);
-                    this.handleMessage(username, translation);
+                    await this.handleMessage(username, translation);
                 }
             } catch (error) {
                 console.error('Error handling message:', error);

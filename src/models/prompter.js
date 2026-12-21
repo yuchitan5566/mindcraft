@@ -91,6 +91,20 @@ export class Prompter {
             this.embedding_model = createModel({api: chat_model_profile.api});
         }
 
+        // Mock mode never calls an AI model: every reply is "Hello <sender of the latest chat message>".
+        // Examples and the skill library skip embeddings when the embedding model is null.
+        if (settings.mock_minecraft) {
+            const mock_model = {
+                sendRequest: async (turns) => {
+                    await new Promise(resolve => setTimeout(resolve, 1000)); // simulate the model thinking
+                    const last_user = [...turns].reverse().find(turn => turn.role === 'user');
+                    return `Hello ${last_user ? last_user.content.split(':')[0] : 'there'}`;
+                },
+            };
+            this.chat_model = this.code_model = this.vision_model = mock_model;
+            this.embedding_model = null;
+        }
+
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
         writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {
@@ -211,15 +225,10 @@ export class Prompter {
         this.last_prompt_time = Date.now();
     }
 
+    // A newer message never cancels this one: chat room instructions arrive one at a time from the queue.
     async promptConvo(messages) {
-        this.most_recent_msg_time = Date.now();
-        let current_msg_time = this.most_recent_msg_time;
-
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
-            if (current_msg_time !== this.most_recent_msg_time) {
-                return '';
-            }
 
             let prompt = this.profile.conversing;
             prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
@@ -243,11 +252,6 @@ export class Prompter {
             if (generation?.includes('(FROM OTHER BOT)')) {
                 console.warn('LLM hallucinated message as another bot. Trying again...');
                 continue;
-            }
-
-            if (current_msg_time !== this.most_recent_msg_time) {
-                console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
-                return '';
             }
 
             if (generation?.includes('</think>')) {

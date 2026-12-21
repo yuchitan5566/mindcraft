@@ -16,6 +16,27 @@ let io;
 let server;
 const agent_connections = {};
 const agent_listeners = [];
+// chat room instructions waiting for the bot: { from, message, token }, in arrival order
+const instruction_queue = [];
+
+// Sends one instruction at a time: the highest token first (equal tokens: earliest first),
+// and waits until the bot has finished it. Empty queue or no single running bot: check again in 5 s.
+async function runInstructionQueue() {
+    while (true) {
+        const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
+        if (instruction_queue.length === 0 || running.length !== 1) {
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            continue;
+        }
+        let best = 0;
+        for (let i = 1; i < instruction_queue.length; i++) {
+            if (instruction_queue[i].token > instruction_queue[best].token) best = i;
+        }
+        const { from, message } = instruction_queue.splice(best, 1)[0];
+        // the bot calls back when done; after 5 minutes without a callback (e.g. the bot crashed) move on
+        await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from, message }, () => resolve()));
+    }
+}
 
 const settings_spec = JSON.parse(readFileSync(path.join(__dirname, 'public/settings_spec.json'), 'utf8'));
 
@@ -47,6 +68,23 @@ export function logoutAgent(agentName) {
 // Initialize the server
 export function createMindServer(host_public = false, port = 8080, frontend_origins = []) {
     const app = express();
+    // Queue status for the chat room frontend: browsers on frontend_origins may read it, and may send
+    // ngrok-skip-browser-warning (ngrok's free plan answers browser GETs without it with a warning page).
+    app.use('/queue', (req, res, next) => {
+        if (frontend_origins.includes(req.headers.origin)) {
+            res.set('Access-Control-Allow-Origin', req.headers.origin);
+            res.set('Access-Control-Allow-Headers', 'ngrok-skip-browser-warning');
+        }
+        if (req.method === 'OPTIONS') res.sendStatus(204);
+        else next();
+    });
+    // every queued instruction, lowest token first (equal tokens: earliest first)
+    app.get('/queue', (req, res) => {
+        res.json([...instruction_queue].sort((a, b) => a.token - b.token));
+    });
+    // Every other web page (admin UI, texture proxy) is disabled; bot replies show in the terminal.
+    // socket.io serves /socket.io/ itself before express, so the chat room and bot processes still connect.
+    app.use((req, res) => res.sendStatus(404));
     server = http.createServer(app);
     const allowed_origins = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, ...frontend_origins];
     io = new Server(server, {
@@ -126,6 +164,14 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
     io.on('connection', (socket) => {
         let curAgentName = null;
         console.log('Client connected');
+
+        // ngrok adds X-Forwarded-For; local clients (admin UI, bot processes) never send it.
+        // Tunneled clients may only chat: every other event is dropped.
+        if (socket.handshake.headers['x-forwarded-for']) {
+            socket.use(([event], next) => {
+                if (event === 'room-message') next();
+            });
+        }
 
         agentsStatusUpdate(socket);
 
@@ -276,11 +322,21 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
 			}
 		});
 
-        // Chat room: messages go to the one running bot, without naming it
+        // Chat room: every message is broadcast; instructions also go into the queue for the bot
         socket.on('room-message', (data, callback) => {
             const reply = typeof callback === 'function' ? callback : () => {};
             const from = typeof data?.from === 'string' ? data.from.trim() : '';
             const message = typeof data?.message === 'string' ? data.message.trim() : '';
+            const type = data?.type;
+            if (type !== 'chat' && type !== 'instruction') {
+                reply({ success: false, error: "The type must be 'chat' or 'instruction'." });
+                return;
+            }
+            const token = type === 'instruction' ? data?.token : 0;
+            if (typeof token !== 'number' || !Number.isFinite(token) || token < 0) {
+                reply({ success: false, error: 'The token must be a number of 0 or more.' });
+                return;
+            }
             // the bot treats 'system' as its own internal prompt and bot names as other bots
             if (!from || from === 'system' || Object.hasOwn(agent_connections, from)) {
                 reply({ success: false, error: `The name '${from}' is not allowed.` });
@@ -290,13 +346,12 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
                 reply({ success: false, error: 'The message is empty.' });
                 return;
             }
-            const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
-            if (running.length !== 1) {
-                reply({ success: false, error: running.length === 0 ? 'The AI agent is not running.' : 'More than one AI agent is running.' });
+            if (message.length > 500) {
+                reply({ success: false, error: 'The message is longer than 500 characters.' });
                 return;
             }
-            io.emit('room-message', { from, message });
-            running[0].socket.emit('send-message', { from, message });
+            io.emit('room-message', { from, message, type, token });
+            if (type === 'instruction') instruction_queue.push({ from, message, token });
             reply({ success: true });
         });
 
@@ -319,6 +374,7 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
     server.listen(port, host, () => {
         console.log(`MindServer running on port ${port} on host ${host}`);
     });
+    runInstructionQueue();
 
     return server;
 }
