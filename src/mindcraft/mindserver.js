@@ -350,6 +350,12 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
                 reply({ success: false, error: 'The message is longer than 500 characters.' });
                 return;
             }
+            // the bot runs any "!word" in a user's message as a command (e.g. !restart), skipping the AI model
+            const command = message.match(/!\w+/);
+            if (command) {
+                reply({ success: false, error: `Commands like '${command[0]}' are not allowed.` });
+                return;
+            }
             io.emit('room-message', { from, message, type, token });
             if (type === 'instruction') instruction_queue.push({ from, message, token });
             reply({ success: true });

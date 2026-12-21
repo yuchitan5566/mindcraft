@@ -24,7 +24,7 @@ Send and receive use the same event and format:
 
 - `type`: `'chat'` (just chat) or `'instruction'` (sent to the bot)
 - `token`: tokens spent; the bot handles the highest first. Always `0` for chat.
-- `message`: at most 500 characters
+- `message`: at most 500 characters, no `!` followed by a word (e.g. `!restart`, a bot command)
 
 ## Send
 

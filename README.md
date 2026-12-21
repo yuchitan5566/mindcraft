@@ -100,6 +100,7 @@ socket.emit('room-message', { from: 'Amy', message: 'build a house', type: 'inst
 | `{ success: false, error: "The name '<from>' is not allowed." }` | `from` is empty, `system`, or exactly an agent's name (e.g. `andy`) |
 | `{ success: false, error: 'The message is empty.' }` | `message` is empty |
 | `{ success: false, error: 'The message is longer than 500 characters.' }` | `message` is over 500 characters |
+| `{ success: false, error: "Commands like '!restart' are not allowed." }` | `message` contains `!` followed by a word, which the bot would run as a command |
 
 Instructions are accepted even when no agent is running; they wait in the queue until one is.
 
