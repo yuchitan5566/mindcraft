@@ -26,18 +26,24 @@ export class StreamShow {
         bot._client.on('declare_commands', (packet) => {
             this.allowed = packet.nodes.some(node => node.extraNodeData?.name === 'give');
         });
-        // Only this class may use slash commands. Without this, text from the AI model, and so from the
-        // chat room, could run commands such as /op or /kill.
+        // mineflayer adds bot.chat shortly after the bot is created
+        if (bot.chat) this.guardChat();
+        else bot.once('inject_allowed', () => this.guardChat());
+    }
+
+    // Only this class may use slash commands. Without this, text from the AI model, and so from the
+    // chat room, could run commands such as /op or /kill.
+    guardChat() {
+        const bot = this.agent.bot;
         this.send_raw = bot.chat.bind(bot);
-        if (!settings.task) {
-            bot.chat = (message) => {
-                if (String(message).trimStart().startsWith('/')) {
-                    console.warn('Blocked slash command:', message);
-                    return;
-                }
-                this.send_raw(message);
-            };
-        }
+        if (settings.task) return;
+        bot.chat = (message) => {
+            if (String(message).trimStart().startsWith('/')) {
+                console.warn('Blocked slash command:', message);
+                return;
+            }
+            this.send_raw(message);
+        };
     }
 
     // one after the other with a gap, so that the server does not see spam
