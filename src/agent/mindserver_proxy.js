@@ -71,6 +71,14 @@ class MindServerProxy {
             if (typeof done === 'function') done();
         });
 
+        // the control server stops the default instruction when a chat room instruction arrives;
+        // shut_up ends the bot's reply loop (reset by the next message), actions.stop() ends the running action
+        this.socket.on('stop-instruction', async () => {
+            console.log('Stopping the default instruction: a chat room instruction arrived');
+            this.agent.shut_up = true;
+            await this.agent.actions.stop();
+        });
+
         this.socket.on('get-full-state', (callback) => {
             try {
                 const state = getFullState(this.agent);

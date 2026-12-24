@@ -18,14 +18,27 @@ const agent_connections = {};
 const agent_listeners = [];
 // chat room instructions waiting for the bot: { from, message, token }, in arrival order
 const instruction_queue = [];
+// the bot's socket while it works on the default instruction, so a new instruction can stop it
+let default_socket = null;
 
 // Sends one instruction at a time: the highest token first (equal tokens: earliest first),
-// and waits until the bot has finished it. Empty queue or no single running bot: check again in 5 s.
+// and waits until the bot has finished it. Empty queue: send settings.default_instruction (if set),
+// then check again in 5 s. No single running bot: check again in 5 s.
 async function runInstructionQueue() {
     while (true) {
         const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
-        if (instruction_queue.length === 0 || running.length !== 1) {
+        if (running.length !== 1) {
             await new Promise(resolve => setTimeout(resolve, 5000));
+            continue;
+        }
+        if (instruction_queue.length === 0) {
+            const default_instruction = running[0].settings.default_instruction;
+            if (default_instruction) {
+                default_socket = running[0].socket;
+                await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from: 'system', message: default_instruction }, () => resolve()));
+                default_socket = null;
+            }
+            if (instruction_queue.length === 0) await new Promise(resolve => setTimeout(resolve, 5000));
             continue;
         }
         let best = 0;
@@ -357,7 +370,10 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
                 return;
             }
             io.emit('room-message', { from, message, type, token });
-            if (type === 'instruction') instruction_queue.push({ from, message, token });
+            if (type === 'instruction') {
+                instruction_queue.push({ from, message, token });
+                if (default_socket) default_socket.emit('stop-instruction');
+            }
             reply({ success: true });
         });
 
