@@ -137,6 +137,13 @@ async function processQueue() {
                 const player = spawn('ffplay', ['-nodisp','-autoexit','pipe:0'], {
                     stdio: ['pipe','ignore','ignore']
                 });
+                // without these handlers a missing ffplay crashes the bot process
+                player.on('error', (err) => {
+                    console.error('[TTS] ffplay error', err.message);
+                    isSpeaking = false;
+                    processQueue();
+                });
+                player.stdin.on('error', () => {});
                 player.stdin.write(Buffer.from(audioData, 'base64'));
                 player.stdin.end();
                 player.on('exit', () => {
