@@ -112,14 +112,6 @@ export const EFFECTS = {
         }),
     },
     // 資源
-    heal: {
-        label: '補血', kind: 'resource', note: 'you were healed',
-        commands: (bot, pos) => [
-            'effect give @s instant_health 1 4 true',
-            'effect give @s saturation 1 9 true',
-            `particle heart ${pos.x} ${pos.y + 2} ${pos.z} 0.6 0.4 0.6 0 12 force`,
-        ],
-    },
     food: {
         label: '空投食物', kind: 'resource', note: 'food dropped from the sky near you',
         commands: (bot, pos) => dropItems(bot, pos, [['cooked_beef', 8], ['bread', 8], ['golden_apple', 2], ['cooked_chicken', 6], ['pumpkin_pie', 4]]),

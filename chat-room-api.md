@@ -56,7 +56,7 @@ socket.emit('room-message', { from: 'Amy', type: 'effect', effect: 'tnt', token:
 - `token` must be `100`. The server sets `message`.
 - Spend the tokens only after `{ success: true }`: an effect can fail (the bot is not in the game, no house to tear down, ...). Then nobody receives a message.
 - Destroy: `tnt`, `flatten`, `demolish`, `slime`, `rain`, `cobweb`, `monsters`
-- Resource: `heal`, `food`, `grass`, `drops`, `moss`
+- Resource: `food`, `grass`, `drops`, `moss`
 
 ## Queue: `GET /queue`
 
