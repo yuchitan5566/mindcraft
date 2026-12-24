@@ -43,6 +43,8 @@ async function fetchRemoteAudio(txt, model) {
         voice = model.voice;
         style = model.style;
         url = model.url || getModelUrl(prov);
+        // a suffix goes only to the voice model, never to the chat
+        if (model.suffix) txt = `${txt} ${model.suffix}`;
     }
 
     if (prov === 'openai') {
