@@ -90,16 +90,35 @@ export function initBot(username) {
     let pendingPositionPacket = null;
     const POSITION_THROTTLE_MS = 50;
     const originalWrite = bot._client.write.bind(bot._client);
+    let lastGood = null; // last valid position and view direction
     bot._client.write = function(name, data) {
         if (name === 'position' || name === 'position_look' || name === 'look') {
+            // The server kicks a player who sends NaN ("invalid move player packet"):
+            // go back to the last valid state instead of sending it
+            const entity = bot.entity;
+            const isValid = [data.x, data.y, data.z, data.yaw, data.pitch,
+                entity.position.x, entity.position.y, entity.position.z, entity.yaw, entity.pitch].every(Number.isFinite);
+            if (!isValid) {
+                if (!lastGood) return;
+                console.warn(`Invalid ${name} packet not sent, going back to`, lastGood.position);
+                entity.position = lastGood.position.clone();
+                entity.velocity.set(0, 0, 0);
+                // force: also resets the view direction that mineflayer remembers as sent
+                entity.yaw = lastGood.yaw + 1;
+                entity.pitch = lastGood.pitch;
+                bot.look(lastGood.yaw, lastGood.pitch, true);
+                return;
+            }
+            lastGood = { position: entity.position.clone(), yaw: entity.yaw, pitch: entity.pitch };
             const now = Date.now();
             if (now - lastPositionUpdate < POSITION_THROTTLE_MS) {
                 // Queue this packet so the last position update is never lost
                 if (!pendingPositionPacket) {
+                    const packet = { ...data }; // mineflayer reuses and changes the data object
                     pendingPositionPacket = setTimeout(() => {
                         pendingPositionPacket = null;
                         lastPositionUpdate = Date.now();
-                        originalWrite(name, data);
+                        originalWrite(name, packet);
                     }, POSITION_THROTTLE_MS - (now - lastPositionUpdate));
                 }
                 return;
