@@ -118,7 +118,36 @@ export class Gemini {
     }
 }
 
-const sendAudioRequest = async (text, model, voice, url) => {
+const sendAudioRequest = async (text, model, voice, url, style) => {
+    // Gemini 3.8 TTS uses the Interactions API: the delivery style is a separate field,
+    // and the reply is already a WAV file (24 kHz mono 16-bit) in base64
+    if (model.startsWith('gemini-3.8')) {
+        const content = { type: 'text', text };
+        if (style) content.annotations = [{ type: 'speech_metadata', style }];
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+            method: 'POST',
+            headers: { 'x-goog-api-key': getKey('GEMINI_API_KEY'), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model,
+                input: [{ type: 'user_input', content: [content] }],
+                response_format: { type: 'audio' },
+                generation_config: { speech_config: [{ voice }] },
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            console.warn('Gemini TTS error:', JSON.stringify(data));
+            return null;
+        }
+        const audio = (data.steps || [])
+            .filter(step => step.type === 'model_output')
+            .flatMap(step => step.content || [])
+            .filter(part => part.type === 'audio')
+            .pop();
+        if (!audio?.data) console.warn('Gemini TTS: no audio data returned');
+        return audio?.data || null;
+    }
+
     const ai = new GoogleGenAI({apiKey: getKey('GEMINI_API_KEY')});
 
     const response = await ai.models.generateContent({

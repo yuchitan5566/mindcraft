@@ -15,5 +15,12 @@
         }
     },
 
+    "speak_model": {
+        "api": "google",
+        "model": "gemini-3.8-flash-tts",
+        "voice": "Puck",
+        "style": "cheerful and friendly"
+    },
+
     "cooldown": 2000
 }
