@@ -46,13 +46,15 @@ Everyone gets every message, including the sender. Show messages only from here.
 
 ## Queue: `GET /queue`
 
-Instructions waiting for the bot, lowest token first.
+The instruction the bot is working on (`current`) and the instructions waiting for it (`waiting`, lowest token first).
 
 ```js
-const queue = await (await fetch('https://<ngrok-url>/queue', {
+const { current, waiting } = await (await fetch('https://<ngrok-url>/queue', {
   headers: { 'ngrok-skip-browser-warning': '1' },
 })).json()
-// [{ from: 'Bob', message: 'dig a hole', token: 5 }, { from: 'Amy', message: 'jump', token: 30 }]
+// current: { from: 'Amy', message: 'jump', token: 30 }
+//   from 'system' (token 0) = the bot's default instruction; null = the bot is doing nothing
+// waiting: [{ from: 'Bob', message: 'dig a hole', token: 5 }]
 ```
 
 Fetch again to refresh.

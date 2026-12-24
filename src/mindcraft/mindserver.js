@@ -20,6 +20,8 @@ const agent_listeners = [];
 const instruction_queue = [];
 // the bot's socket while it works on the default instruction, so a new instruction can stop it
 let default_socket = null;
+// the instruction the bot is working on: { from, message, token }; from 'system' = the default instruction; null = none
+let current_instruction = null;
 
 // Sends one instruction at a time: the highest token first (equal tokens: earliest first),
 // and waits until the bot has finished it. Empty queue: send settings.default_instruction (if set),
@@ -35,7 +37,9 @@ async function runInstructionQueue() {
             const default_instruction = running[0].settings.default_instruction;
             if (default_instruction) {
                 default_socket = running[0].socket;
+                current_instruction = { from: 'system', message: default_instruction, token: 0 };
                 await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from: 'system', message: default_instruction }, () => resolve()));
+                current_instruction = null;
                 default_socket = null;
             }
             if (instruction_queue.length === 0) await new Promise(resolve => setTimeout(resolve, 5000));
@@ -45,9 +49,11 @@ async function runInstructionQueue() {
         for (let i = 1; i < instruction_queue.length; i++) {
             if (instruction_queue[i].token > instruction_queue[best].token) best = i;
         }
-        const { from, message } = instruction_queue.splice(best, 1)[0];
+        current_instruction = instruction_queue.splice(best, 1)[0];
+        const { from, message } = current_instruction;
         // the bot calls back when done; after 5 minutes without a callback (e.g. the bot crashed) move on
         await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from, message }, () => resolve()));
+        current_instruction = null;
     }
 }
 
@@ -91,9 +97,9 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
         if (req.method === 'OPTIONS') res.sendStatus(204);
         else next();
     });
-    // every queued instruction, lowest token first (equal tokens: earliest first)
+    // the instruction the bot is working on, and every queued one, lowest token first (equal tokens: earliest first)
     app.get('/queue', (req, res) => {
-        res.json([...instruction_queue].sort((a, b) => a.token - b.token));
+        res.json({ current: current_instruction, waiting: [...instruction_queue].sort((a, b) => a.token - b.token) });
     });
     // Every other web page (admin UI, texture proxy) is disabled; bot replies show in the terminal.
     // socket.io serves /socket.io/ itself before express, so the chat room and bot processes still connect.

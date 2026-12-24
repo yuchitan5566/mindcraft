@@ -125,13 +125,19 @@ Every accepted message, `chat` and `instruction` alike, is broadcast to all conn
 
 ### REST: `GET /queue`
 
-Returns every instruction still waiting for the bot, lowest token first (equal tokens: earliest first). The instruction the bot is working on has already left the queue.
+Returns the instruction the bot is working on and every instruction still waiting for it.
 
 ```js
 const res = await fetch('https://<ngrok-url>/queue', { headers: { 'ngrok-skip-browser-warning': '1' } })
-const queue = await res.json()
-// [{ from: 'Bob', message: 'dig a hole', token: 5 }, { from: 'Amy', message: 'build a house', token: 30 }]
+const { current, waiting } = await res.json()
+// current: { from: 'Amy', message: 'build a house', token: 30 }
+// waiting: [{ from: 'Bob', message: 'dig a hole', token: 5 }, { from: 'Cat', message: 'jump', token: 8 }]
 ```
+
+| Field | Meaning |
+|---|---|
+| `current` | the instruction the bot is working on, `{ from, message, token }`. `from` is `'system'` (token `0`) while it works on the default instruction; `null` when it is doing nothing |
+| `waiting` | instructions still in the queue, lowest token first (equal tokens: earliest first) |
 
 The `ngrok-skip-browser-warning` header is needed on ngrok's free plan, which otherwise answers a browser's request with a warning page. Only browser origins in `frontend_origins` may read the response.
 
