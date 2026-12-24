@@ -63,11 +63,14 @@ class MindServerProxy {
 		
         // done() tells the control server's instruction queue that this message is fully handled
         this.socket.on('send-message', async (data, done) => {
+            const is_viewer = data.from !== 'system'; // 'system' = the default instruction
             try {
+                if (is_viewer) this.agent.show?.startInstruction(data.from, data.message);
                 await this.agent.respondFunc(data.from, data.message);
             } catch (error) {
                 console.error('Error: ', JSON.stringify(error, Object.getOwnPropertyNames(error)));
             }
+            if (is_viewer) this.agent.show?.endInstruction();
             if (typeof done === 'function') done();
         });
 

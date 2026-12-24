@@ -57,4 +57,10 @@ const { current, waiting } = await (await fetch('https://<ngrok-url>/queue', {
 // waiting: [{ from: 'Bob', message: 'dig a hole', token: 5 }]
 ```
 
-Fetch again to refresh.
+No need to fetch again: every change arrives as a socket event with the same content.
+
+```js
+socket.on('queue-update', ({ current, waiting }) => {})
+```
+
+Instructions carry an `id` (a number), the same in `room-message`, `current` and `waiting`. The default instruction has none.

@@ -16,31 +16,66 @@ let io;
 let server;
 const agent_connections = {};
 const agent_listeners = [];
-// chat room instructions waiting for the bot: { from, message, token }, in arrival order
+// chat room instructions waiting for the bot: { id, from, message, token }, in arrival order
 const instruction_queue = [];
-// the bot's socket while it works on the default instruction, so a new instruction can stop it
-let default_socket = null;
+let next_instruction_id = 1;
+// set while the bot works on the default instruction, so a new instruction can stop it
+let stop_default = null;
 // the instruction the bot is working on: { from, message, token }; from 'system' = the default instruction; null = none
 let current_instruction = null;
+
+// the instruction the bot is working on, and every queued one, lowest token first (equal tokens: earliest first)
+function getQueueState() {
+    return { current: current_instruction, waiting: [...instruction_queue].sort((a, b) => a.token - b.token) };
+}
+
+// Tells every chat room client at once, so that they need not ask for GET /queue again and again.
+function setCurrentInstruction(instruction) {
+    current_instruction = instruction;
+    io?.emit('queue-update', getQueueState());
+}
+
+// Sends a message to the bot and waits until the bot calls back (done) or disconnects (e.g. it crashed),
+// or until giveUp() returns true.
+function sendAndWait(socket, data, giveUp) {
+    return new Promise(resolve => {
+        const end = () => {
+            clearInterval(timer);
+            socket.off('disconnect', end);
+            resolve();
+        };
+        const timer = setInterval(() => { if (giveUp()) end(); }, 1000);
+        socket.once('disconnect', end);
+        socket.emit('send-message', data, end);
+    });
+}
 
 // Sends one instruction at a time: the highest token first (equal tokens: earliest first),
 // and waits until the bot has finished it. Empty queue: send settings.default_instruction (if set),
 // then check again in 5 s. No single running bot: check again in 5 s.
 async function runInstructionQueue() {
+    const MAX_INSTRUCTION_MS = 5 * 60 * 1000;
+    const MAX_STOP_MS = 30 * 1000;
     while (true) {
         const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
         if (running.length !== 1) {
             await new Promise(resolve => setTimeout(resolve, 5000));
             continue;
         }
+        const { socket, settings } = running[0];
         if (instruction_queue.length === 0) {
-            const default_instruction = running[0].settings.default_instruction;
-            if (default_instruction) {
-                default_socket = running[0].socket;
-                current_instruction = { from: 'system', message: default_instruction, token: 0 };
-                await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from: 'system', message: default_instruction }, () => resolve()));
-                current_instruction = null;
-                default_socket = null;
+            if (settings.default_instruction) {
+                // no time limit: sending it again would interrupt the work and start over
+                let stopped_at = null;
+                stop_default = () => {
+                    stopped_at ??= Date.now();
+                    socket.emit('stop-instruction');
+                };
+                setCurrentInstruction({ from: 'system', message: settings.default_instruction, token: 0 });
+                await sendAndWait(socket, { from: 'system', message: settings.default_instruction },
+                    () => stopped_at !== null && Date.now() - stopped_at > MAX_STOP_MS);
+                setCurrentInstruction(null);
+                stop_default = null;
             }
             if (instruction_queue.length === 0) await new Promise(resolve => setTimeout(resolve, 5000));
             continue;
@@ -49,11 +84,14 @@ async function runInstructionQueue() {
         for (let i = 1; i < instruction_queue.length; i++) {
             if (instruction_queue[i].token > instruction_queue[best].token) best = i;
         }
-        current_instruction = instruction_queue.splice(best, 1)[0];
-        const { from, message } = current_instruction;
-        // the bot calls back when done; after 5 minutes without a callback (e.g. the bot crashed) move on
-        await new Promise(resolve => running[0].socket.timeout(5 * 60 * 1000).emit('send-message', { from, message }, () => resolve()));
-        current_instruction = null;
+        const [instruction] = instruction_queue.splice(best, 1);
+        setCurrentInstruction(instruction);
+        const { from, message } = instruction;
+        // after 5 minutes move on, but only if somebody is waiting: the default instruction must not interrupt it
+        const started_at = Date.now();
+        await sendAndWait(socket, { from, message },
+            () => instruction_queue.length > 0 && Date.now() - started_at > MAX_INSTRUCTION_MS);
+        setCurrentInstruction(null);
     }
 }
 
@@ -97,9 +135,8 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
         if (req.method === 'OPTIONS') res.sendStatus(204);
         else next();
     });
-    // the instruction the bot is working on, and every queued one, lowest token first (equal tokens: earliest first)
     app.get('/queue', (req, res) => {
-        res.json({ current: current_instruction, waiting: [...instruction_queue].sort((a, b) => a.token - b.token) });
+        res.json(getQueueState());
     });
     // Every other web page (admin UI, texture proxy) is disabled; bot replies show in the terminal.
     // socket.io serves /socket.io/ itself before express, so the chat room and bot processes still connect.
@@ -375,10 +412,15 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
                 reply({ success: false, error: `Commands like '${command[0]}' are not allowed.` });
                 return;
             }
-            io.emit('room-message', { from, message, type, token });
-            if (type === 'instruction') {
-                instruction_queue.push({ from, message, token });
-                if (default_socket) default_socket.emit('stop-instruction');
+            if (type === 'chat') {
+                io.emit('room-message', { from, message, type, token });
+            }
+            else {
+                const id = next_instruction_id++;
+                io.emit('room-message', { id, from, message, type, token });
+                instruction_queue.push({ id, from, message, token });
+                io.emit('queue-update', getQueueState());
+                if (stop_default) stop_default();
             }
             reply({ success: true });
         });

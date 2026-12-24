@@ -123,10 +123,10 @@ const modes_list = [
                 say(agent, 'I\'m stuck!');
                 this.stuck_time = 0;
                 execute(this, agent, async () => {
-                    const crashTimeout = setTimeout(() => { agent.cleanKill("Got stuck and couldn't get unstuck") }, 10000);
-                    await skills.moveAway(bot, 5);
-                    clearTimeout(crashTimeout);
-                    say(agent, 'I\'m free.');
+                    // never restart here: leaving the game breaks the spectator view of the live stream
+                    const free = await skills.escapeStuck(bot);
+                    if (free) say(agent, 'I\'m free.');
+                    else if (!bot.interrupt_code) bot.modes.behavior_log += 'Still stuck. Stop the current instruction, tell the viewer, and wait for the next one.\n';
                 });
             }
             this.last_time = Date.now();
@@ -218,13 +218,28 @@ const modes_list = [
     },
     {
         name: 'torch_placing',
-        description: 'Place torches when idle and there are no torches nearby.',
-        interrupts: ['action:followPlayer'],
+        description: 'Place torches when there are no torches nearby: when idle, and underground also during other actions.',
+        interrupts: ['all'],
         on: true,
         active: false,
         cooldown: 5,
         last_place: Date.now(),
+        last_craft: 0,
         update: function (agent) {
+            if (!agent.isIdle() && agent.actions.currentActionLabel !== 'action:followPlayer') {
+                // light caves and tunnels for the viewers, without interrupting the current action
+                if (Date.now() - this.last_place < 1500 || !world.shouldPlaceTorch(agent.bot) || !world.isUnderground(agent.bot)) return;
+                this.last_place = Date.now();
+                skills.placeTorchWhileBusy(agent.bot);
+                return;
+            }
+            if (agent.isIdle() && Date.now() - this.last_craft > 10000 && (world.getInventoryCounts(agent.bot)['torch'] || 0) < 8 && skills.canCraftTorches(agent.bot)) {
+                this.last_craft = Date.now();
+                execute(this, agent, async () => {
+                    await skills.makeTorches(agent.bot, 8);
+                });
+                return;
+            }
             if (world.shouldPlaceTorch(agent.bot)) {
                 if (Date.now() - this.last_place < this.cooldown * 1000) return;
                 execute(this, agent, async () => {

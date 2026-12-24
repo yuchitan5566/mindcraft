@@ -31,6 +31,7 @@ const settings = {
     "load_memory": false, // load memory from previous session
     "init_message": "Respond with hello world and your name", // sends to all on spawn
     "default_instruction": "建造兩層樓的房子，三個房間，要有聖誕氣息的裝潢", // sent to the bot whenever the instruction queue is empty; empty = none
+    "starting_items": { "torch": 64, "diamond_pickaxe": 1, "diamond_axe": 1, "diamond_shovel": 1, "diamond_sword": 1, "fishing_rod": 1, "cooked_beef": 32 }, // given with /give when the bot joins or respawns; needs a world that allows commands; {} = none
     "only_chat_with": [], // users that the bots listen to and send general messages to. if empty it will chat publicly
 
     "speak": false,
@@ -45,7 +46,7 @@ const settings = {
 
     "allow_insecure_coding": true, // allows newAction command and model can write/run code on your computer. enable at own risk
     "allow_vision": false, // allows vision model to interpret screenshots as inputs. requires installing canvas, node-canvas-webgl, prismarine-viewer and three
-    "blocked_actions" : ["!checkBlueprint", "!checkBlueprintLevel", "!getBlueprint", "!getBlueprintLevel"] , // commands to disable and remove from docs. Ex: ["!setMode"]
+    "blocked_actions" : ["!checkBlueprint", "!checkBlueprintLevel", "!getBlueprint", "!getBlueprintLevel", "!restart", "!setMode", "!goal", "!endGoal"], // commands to disable and remove from docs. Ex: ["!setMode"]
     "code_timeout_mins": -1, // minutes code is allowed to run. -1 for no timeout
     "relevant_docs_count": -1, // number of relevant code function docs to select for prompting. -1 for all
 

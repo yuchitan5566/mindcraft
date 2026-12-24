@@ -9,6 +9,8 @@ export class ActionManager {
         this.resume_name = '';
         this.last_action_time = 0;
         this.recent_action_counter = 0;
+        this.action_id = 0; // identifies the action that owns the state above
+        this.abandon = null; // ends the wait for an action that refuses to stop
     }
 
     async resumeAction(actionFn, timeout) {
@@ -25,15 +27,26 @@ export class ActionManager {
 
     async stop() {
         if (!this.executing) return;
-        const timeout = setTimeout(() => {
-            this.agent.cleanKill('Code execution refused stop after 10 seconds. Killing process.');
-        }, 10000);
-        while (this.executing) {
+        const id = this.action_id;
+        const deadline = Date.now() + 10000;
+        while (this.executing && this.action_id === id) {
             this.agent.requestInterrupt();
+            if (Date.now() > deadline) {
+                // do not kill the process: leaving the game breaks the spectator view of the live stream
+                console.warn(`Action "${this.currentActionLabel}" refused to stop after 10 seconds, abandoning it.`);
+                this.agent.bot.pathfinder.setGoal(null);
+                this.agent.bot.clearControlStates();
+                this.agent.bot.action_id = ++this.action_id; // the abandoned action may no longer change the state
+                this.executing = false;
+                this.currentActionLabel = '';
+                this.currentActionFn = null;
+                this.cancelResume();
+                this.abandon?.();
+                return;
+            }
             console.log('waiting for code to finish executing...');
             await new Promise(resolve => setTimeout(resolve, 300));
         }
-        clearTimeout(timeout);
     } 
 
     cancelResume() {
@@ -60,6 +73,8 @@ export class ActionManager {
 
     async _executeAction(actionLabel, actionFn, timeout = 10) {
         let TIMEOUT;
+        let id = -1;
+        const abandoned = { success: false, message: 'Action was abandoned because it did not stop.', interrupted: true, timedout: false };
         try {
             if (this.last_action_time > 0) {
                 let time_diff = Date.now() - this.last_action_time;
@@ -74,9 +89,9 @@ export class ActionManager {
                     this.cancelResume(); // likely cause of repetition
                 }
                 if (this.recent_action_counter > 5) {
-                    console.error('Infinite action loop detected, shutting down.');
-                    this.agent.cleanKill('Infinite action loop detected, shutting down.');
-                    return { success: false, message: 'Infinite action loop detected, shutting down.', interrupted: false, timedout: false };
+                    console.error('Infinite action loop detected, slowing down.');
+                    this.recent_action_counter = 0;
+                    await new Promise(resolve => setTimeout(resolve, 1000));
                 }
             }
             this.last_action_time = Date.now();
@@ -93,6 +108,9 @@ export class ActionManager {
             this.agent.clearBotLogs();
 
             this.executing = true;
+            this.timedout = false;
+            id = ++this.action_id;
+            this.agent.bot.action_id = id; // generated code checks this
             this.currentActionLabel = actionLabel;
             this.currentActionFn = actionFn;
 
@@ -102,7 +120,12 @@ export class ActionManager {
             }
 
             // start the action
-            await actionFn();
+            const abandon = new Promise(resolve => { this.abandon = resolve; });
+            await Promise.race([actionFn(), abandon]);
+            if (id !== this.action_id) {
+                clearTimeout(TIMEOUT);
+                return abandoned;
+            }
 
             // mark action as finished + cleanup
             this.executing = false;
@@ -124,6 +147,10 @@ export class ActionManager {
             // return action status report
             return { success: true, message: output, interrupted, timedout };
         } catch (err) {
+            if (id !== -1 && id !== this.action_id) {
+                clearTimeout(TIMEOUT);
+                return abandoned;
+            }
             this.executing = false;
             this.currentActionLabel = '';
             this.currentActionFn = null;

@@ -29,6 +29,31 @@ async function autoLight(bot) {
     return false;
 }
 
+export async function placeTorchWhileBusy(bot) {
+    /**
+     * Place a torch at the bot's feet without interrupting its current action. Does nothing while it digs, builds or fights.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @returns {Promise<boolean>} true if a torch was placed, false otherwise.
+     **/
+    const isBusyWithHands = () => bot.targetDigBlock || bot.pathfinder.isMining() || bot.pathfinder.isBuilding() || bot.pvp.target;
+    if (isBusyWithHands() || !world.shouldPlaceTorch(bot)) return false;
+    const floor = bot.blockAt(bot.entity.position.offset(0, -0.5, 0));
+    if (floor?.boundingBox !== 'block' || floor.position.y + 1 !== Math.floor(bot.entity.position.y + 0.01)) return false;
+    const held = bot.heldItem;
+    try {
+        await bot.equip(bot.inventory.findInventoryItem('torch'), 'hand');
+        if (isBusyWithHands()) return false;
+        // 'ignore': do not turn the head, the bot may be walking
+        await bot._placeBlockWithOptions(floor, new Vec3(0, 1, 0), { forceLook: 'ignore', swingArm: 'right' });
+        return true;
+    } catch (err) {
+        return false;
+    } finally {
+        if (held && held.name !== 'torch' && bot.heldItem?.name === 'torch' && !isBusyWithHands())
+            await bot.equip(held, 'hand').catch(() => {});
+    }
+}
+
 async function equipHighestAttack(bot) {
     let weapons = bot.inventory.items().filter(item => item.name.includes('sword') || (item.name.includes('axe') && !item.name.includes('pickaxe')));
     if (weapons.length === 0)
@@ -120,6 +145,82 @@ export async function craftRecipe(bot, itemName, num=1) {
     bot.armorManager.equipAll(); 
 
     return true;
+}
+
+function countTorchMaterials(bot) {
+    const counts = world.getInventoryCounts(bot);
+    const sum = (test) => Object.entries(counts).reduce((total, [name, count]) => total + (test(name) ? count : 0), 0);
+    return {
+        torches: counts['torch'] || 0,
+        coal: (counts['coal'] || 0) + (counts['charcoal'] || 0),
+        sticks: counts['stick'] || 0,
+        planks: sum(name => name.endsWith('_planks')),
+        logs: sum(name => name.endsWith('_log')),
+        has_pickaxe: sum(name => name.endsWith('_pickaxe')) > 0,
+    };
+}
+
+export function canCraftTorches(bot) {
+    /**
+     * Check if the inventory has the materials for torches: coal or charcoal, and sticks or planks.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @returns {boolean} true if torches can be crafted right now.
+     **/
+    const have = countTorchMaterials(bot);
+    return have.coal > 0 && (have.sticks > 0 || have.planks >= 2);
+}
+
+export async function makeTorches(bot, num=16) {
+    /**
+     * Get torches from nothing: collects wood and coal nearby, crafts a pickaxe if needed, then crafts the torches.
+     * Use this before going into a cave or underground. Stops after about 3 minutes.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {number} num, the number of torches to have in the inventory. Defaults to 16.
+     * @returns {Promise<boolean>} true if the bot has at least that many torches, false otherwise.
+     * @example
+     * await skills.makeTorches(bot, 16);
+     **/
+    const deadline = Date.now() + 3 * 60 * 1000;
+    const isOver = () => bot.interrupt_code || Date.now() > deadline;
+    const have = () => countTorchMaterials(bot);
+    const crafts = Math.ceil((num - have().torches) / 4); // one craft gives 4 torches
+    if (crafts <= 0) return true;
+
+    const makePlanks = async (needed) => {
+        while (have().planks < needed && have().logs > 0 && !isOver()) {
+            const log_item = bot.inventory.items().find(item => item.name.endsWith('_log'));
+            const planks = log_item.name.replace('stripped_', '').replace('_log', '_planks');
+            if (!await craftRecipe(bot, planks, Math.ceil((needed - have().planks) / 4))) return;
+        }
+    };
+    const needs_pickaxe = have().coal < crafts && !have().has_pickaxe;
+    const has_table = () => world.getInventoryCounts(bot)['crafting_table'] > 0 || world.getNearestBlock(bot, 'crafting_table', 16);
+
+    // wood: planks for the sticks, and for a table and a pickaxe if needed
+    const sticks_needed = crafts + (needs_pickaxe ? 2 : 0);
+    const planks_needed = Math.max(0, Math.ceil((sticks_needed - have().sticks) / 4)) * 2 + (needs_pickaxe ? 3 : 0) + (needs_pickaxe && !has_table() ? 4 : 0);
+    for (let tries = 0; have().planks + have().logs * 4 < planks_needed && tries < 3 && !isOver(); tries++) {
+        const tree = world.getNearestBlocksWhere(bot, block => block.name.endsWith('_log'), 64, 1)[0];
+        if (!tree) break;
+        await collectBlock(bot, tree.name, Math.ceil((planks_needed - have().planks - have().logs * 4) / 4));
+    }
+    if (isOver()) return false;
+    await makePlanks(planks_needed);
+    if (needs_pickaxe) {
+        if (!has_table()) await craftRecipe(bot, 'crafting_table', 1);
+        if (have().sticks < 2) await craftRecipe(bot, 'stick', 1);
+        await craftRecipe(bot, 'wooden_pickaxe', 1);
+    }
+    if (have().sticks < crafts) await craftRecipe(bot, 'stick', Math.ceil((crafts - have().sticks) / 4));
+
+    if (have().coal < crafts && have().has_pickaxe && !isOver())
+        await collectBlock(bot, 'coal_ore', crafts - have().coal);
+    if (bot.interrupt_code) return false;
+    if (canCraftTorches(bot)) await craftRecipe(bot, 'torch', Math.min(crafts, have().coal));
+
+    const torches = have().torches;
+    log(bot, torches >= num ? `You have ${torches} torches.` : `You have ${torches} torches, could not find enough wood or coal nearby for ${num}.`);
+    return torches >= num;
 }
 
 export async function wait(bot, milliseconds) {
@@ -362,10 +463,17 @@ export async function attackEntity(bot, entity, kill=true) {
     }
     else {
         bot.pvp.attack(entity);
+        let last_close = Date.now();
         while (world.getNearbyEntities(bot, 24).includes(entity)) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             if (bot.interrupt_code) {
                 bot.pvp.stop();
+                return false;
+            }
+            if (bot.entity.position.distanceTo(entity.position) < 5) last_close = Date.now();
+            if (Date.now() - last_close > SEARCH_LIMIT_MS) {
+                bot.pvp.stop();
+                log(bot, `Could not reach the ${entity.name} within ${SEARCH_LIMIT_MS / 1000} seconds. ${GIVE_UP_HINT}`);
                 return false;
             }
         }
@@ -1242,6 +1350,95 @@ export async function goToPosition(bot, x, y, z, min_distance=2) {
     }
 }
 
+const SEARCH_LIMIT_MS = 20 * 1000;
+const GIVE_UP_HINT = 'This instruction now counts as finished: tell the viewer in one short sentence and do not try again.';
+
+// Walks until isDone() is true. Never digs, so a hard target does not turn into tunnelling.
+// Returns 'done', 'stuck' (no path or no progress), 'timeout' or 'interrupted'.
+async function walkWithoutDigging(bot, goal, dynamic, isDone, deadline) {
+    const STUCK_MS = 3000;
+    const movements = new pf.Movements(bot);
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.scafoldingBlocks = []; // no bridges or pillars either
+    let no_path = false;
+    const onPath = (result) => { no_path = result.status === 'noPath'; };
+    bot.on('path_update', onPath);
+    const door_interval = startDoorInterval(bot);
+    let prev_pos = bot.entity.position.clone();
+    let prev_move = Date.now();
+    try {
+        bot.pathfinder.setMovements(movements);
+        bot.pathfinder.setGoal(goal, dynamic);
+        while (true) {
+            if (bot.interrupt_code) return 'interrupted';
+            if (isDone()) return 'done';
+            if (Date.now() >= deadline) return 'timeout';
+            if (bot.entity.position.distanceTo(prev_pos) > 1) {
+                prev_pos = bot.entity.position.clone();
+                prev_move = Date.now();
+            }
+            if (no_path || Date.now() - prev_move > STUCK_MS) return 'stuck';
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+    } finally {
+        bot.off('path_update', onPath);
+        clearInterval(door_interval);
+        bot.pathfinder.setGoal(null);
+        bot.clearControlStates();
+    }
+}
+
+// Looks for a target for at most SEARCH_LIMIT_MS: walks to it when find() sees one, explores the area when it does not.
+async function searchFor(bot, name, find, makeGoal, min_distance) {
+    const EXPLORE_DISTANCE = 32;
+    const deadline = Date.now() + SEARCH_LIMIT_MS;
+    const unreachable = new Set();
+    const key = (target) => target.id ?? target.position.toString(); // entities have an id, blocks a fixed position
+    let seen = null;
+    let next_look = 0;
+    const findReachable = () => { // looks around twice per second at most
+        if (Date.now() >= next_look) {
+            seen = find(target => !unreachable.has(key(target)));
+            next_look = Date.now() + 500;
+        }
+        return seen;
+    };
+    let heading = Math.random() * Math.PI * 2;
+
+    bot.modes.pause('unstuck'); // the search has its own time limit
+    try {
+        while (Date.now() < deadline && !bot.interrupt_code) {
+            const target = findReachable();
+            let result;
+            if (target) {
+                result = await walkWithoutDigging(bot, makeGoal(target), true,
+                    () => bot.entity.position.distanceTo(target.position) <= min_distance + 1, deadline);
+                if (result === 'done') {
+                    log(bot, `Found ${name} and reached it.`);
+                    return true;
+                }
+                if (result === 'stuck') {
+                    unreachable.add(key(target));
+                    next_look = 0;
+                }
+            }
+            else {
+                const pos = bot.entity.position;
+                const goal = new pf.goals.GoalNearXZ(pos.x + Math.cos(heading) * EXPLORE_DISTANCE, pos.z + Math.sin(heading) * EXPLORE_DISTANCE, 3);
+                result = await walkWithoutDigging(bot, goal, false, () => findReachable() || goal.isEnd(bot.entity.position.floored()), deadline);
+                if (result === 'stuck') heading += Math.PI * 0.6; // blocked: try another direction
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+    } finally {
+        bot.modes.unpause('unstuck');
+    }
+    if (!bot.interrupt_code)
+        log(bot, `Could not reach any ${name} within ${SEARCH_LIMIT_MS / 1000} seconds. ${GIVE_UP_HINT}`);
+    return false;
+}
+
 export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64) {
     /**
      * Navigate to the nearest block of the given type.
@@ -1271,8 +1468,10 @@ export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64
         block = world.getNearestBlock(bot, blockType, range);
     }
     if (!block) {
-        log(bot, `Could not find any ${blockType} in ${range} blocks.`);
-        return false;
+        log(bot, `Could not find any ${blockType} in ${range} blocks, exploring.`);
+        const find = (allowed) => world.getNearestBlocksWhere(bot, b => b.name === blockType, Math.min(range, 64), 8).find(allowed);
+        const makeGoal = (b) => new pf.goals.GoalNear(b.position.x, b.position.y, b.position.z, min_distance);
+        return await searchFor(bot, blockType, find, makeGoal, min_distance);
     }
     log(bot, `Found ${blockType} at ${block.position}. Navigating...`);
     await goToPosition(bot, block.position.x, block.position.y, block.position.z, min_distance);
@@ -1281,22 +1480,16 @@ export async function goToNearestBlock(bot, blockType,  min_distance=2, range=64
 
 export async function goToNearestEntity(bot, entityType, min_distance=2, range=64) {
     /**
-     * Navigate to the nearest entity of the given type.
+     * Walk to the nearest entity of the given type. Explores when none is known. Gives up after 20 seconds.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {string} entityType, the type of entity to navigate to.
      * @param {number} min_distance, the distance to keep from the entity. Defaults to 2.
      * @param {number} range, the range to look for the entity. Defaults to 64.
      * @returns {Promise<boolean>} true if the entity was reached, false otherwise.
      **/
-    let entity = world.getNearestEntityWhere(bot, entity => entity.name === entityType, range);
-    if (!entity) {
-        log(bot, `Could not find any ${entityType} in ${range} blocks.`);
-        return false;
-    }
-    let distance = bot.entity.position.distanceTo(entity.position);
-    log(bot, `Found ${entityType} ${distance} blocks away.`);
-    await goToPosition(bot, entity.position.x, entity.position.y, entity.position.z, min_distance);
-    return true;
+    const find = (allowed) => world.getNearestEntityWhere(bot, entity => entity.name === entityType && allowed(entity), range);
+    const makeGoal = (entity) => new pf.goals.GoalFollow(entity, min_distance);
+    return await searchFor(bot, entityType, find, makeGoal, min_distance);
 }
 
 export async function goToPlayer(bot, username, distance=3) {
@@ -1433,6 +1626,86 @@ export async function moveAway(bot, distance) {
     let new_pos = bot.entity.position;
     log(bot, `Moved away from ${pos.floored()} to ${new_pos.floored()}.`);
     return true;
+}
+
+export async function escapeStuck(bot, max_seconds=120) {
+    /**
+     * Get free when stuck: walk away, or else dig and jump a staircase out, by hand if there is no tool.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {number} max_seconds, when to give up. Defaults to 120.
+     * @returns {Promise<boolean>} true if the bot moved at least 3 blocks, false otherwise.
+     * @example
+     * await skills.escapeStuck(bot);
+     **/
+    const start = bot.entity.position.clone();
+    const deadline = Date.now() + max_seconds * 1000;
+    const isFree = () => bot.entity.position.distanceTo(start) >= 3;
+    const isOver = () => isFree() || bot.interrupt_code || Date.now() > deadline;
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const isSolid = (block) => block && (block.boundingBox === 'block' || block.name === 'cobweb' || block.name === 'powder_snow');
+    const isLava = (pos) => bot.blockAt(pos)?.name === 'lava';
+    const sides = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
+
+    // true if the space is clear afterwards
+    const clear = async (pos) => {
+        const block = bot.blockAt(pos);
+        if (!isSolid(block)) return !isLava(pos);
+        if (!block.diggable || sides.some(side => isLava(pos.offset(...side)))) return false;
+        try {
+            await bot.tool.equipForBlock(block).catch(() => {}); // no tool: use the hand
+            let timer;
+            const limit = new Promise(resolve => { timer = setTimeout(resolve, Math.min(20000, Math.max(0, deadline - Date.now()))); });
+            await Promise.race([bot.dig(block, true), limit]);
+            clearTimeout(timer);
+            if (isSolid(bot.blockAt(pos))) bot.stopDigging();
+        } catch (err) { /* checked below */ }
+        await sleep(100);
+        return !isSolid(bot.blockAt(pos)); // sand or gravel may have fallen in
+    };
+
+    bot.pathfinder.setGoal(null);
+    bot.stopDigging();
+    bot.clearControlStates();
+
+    // 1. a normal path that does not need digging
+    const near = new pf.goals.GoalNear(start.x, start.y, start.z, 4);
+    await walkWithoutDigging(bot, new pf.goals.GoalInvert(near), false, isFree, Math.min(deadline, Date.now() + 6000));
+
+    // 2. dig and jump, one direction after the other
+    let headings = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    const first = Math.floor(Math.random() * headings.length);
+    headings = [...headings.slice(first), ...headings.slice(0, first)];
+    for (let i = 0; !isOver(); i++) {
+        const [dx, dz] = headings[i % headings.length];
+        for (let step = 0; step < 6 && !isOver(); step++) {
+            const feet = bot.entity.position.offset(0, 0.2, 0).floored();
+            await clear(feet); // cobwebs and blocks that fell on the bot
+            await clear(feet.offset(0, 1, 0));
+            const front = feet.offset(dx, 0, dz);
+            if ([-1, 0, 1].some(y => isLava(front.offset(0, y, 0)))) break;
+            const climb = isSolid(bot.blockAt(front));
+            if (!climb && ![-1, -2, -3].some(y => isSolid(bot.blockAt(front.offset(0, y, 0))) || bot.blockAt(front.offset(0, y, 0))?.name === 'water')) break; // deep drop
+            let open = await clear(front.offset(0, 1, 0));
+            if (climb) open = await clear(feet.offset(0, 2, 0)) && await clear(front.offset(0, 2, 0)) && open;
+            if (!open || isOver()) break;
+
+            const target = front.offset(0.5, climb ? 1 : 0, 0.5);
+            const flat_distance = () => Math.hypot(bot.entity.position.x - target.x, bot.entity.position.z - target.z);
+            await bot.lookAt(target.offset(0, 1.6, 0), true);
+            bot.setControlState('forward', true);
+            bot.setControlState('jump', climb || !!bot.entity.isInWater);
+            const step_end = Date.now() + 1500;
+            while (Date.now() < step_end && flat_distance() > 0.3 && !bot.interrupt_code) await sleep(50);
+            bot.clearControlStates();
+            await sleep(200);
+            if (flat_distance() > 0.8) break; // did not get there: try another direction
+        }
+        await sleep(100);
+    }
+    bot.clearControlStates();
+    if (bot.interrupt_code) return false;
+    log(bot, isFree() ? 'Got free.' : 'Still stuck.');
+    return isFree();
 }
 
 export async function moveAwayFromEntity(bot, entity, distance=16) {

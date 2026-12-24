@@ -1,3 +1,4 @@
+import { Vec3 } from 'vec3';
 import pf from 'mineflayer-pathfinder';
 import * as mc from '../../utils/mcdata.js';
 
@@ -405,6 +406,10 @@ export async function isClearPath(bot, target) {
 
 export function shouldPlaceTorch(bot) {
     if (!bot.modes.isOn('torch_placing') || bot.interrupt_code) return false;
+    // torches are not free: only use them at night or under a roof
+    const time = bot.time?.timeOfDay;
+    const is_night = time > 13000 && time < 23000;
+    if (!is_night && !isUnderground(bot, 1)) return false;
     const pos = getPosition(bot);
     // TODO: check light level instead of nearby torches, block.light is broken
     let nearest_torch = getNearestBlock(bot, 'torch', 6);
@@ -416,6 +421,24 @@ export function shouldPlaceTorch(bot) {
         return has_torch && block?.name === 'air';
     }
     return false;
+}
+
+export function isUnderground(bot, min_cover=3) {
+    /**
+     * Check if the bot is in a cave or tunnel: at least 3 solid blocks above its head (a house roof has fewer).
+     * @param {Bot} bot - The bot to check.
+     * @param {number} min_cover - The number of solid blocks above the head that count as underground. Defaults to 3.
+     * @returns {boolean} - true if the bot is underground.
+     * @example
+     * let dark = world.isUnderground(bot);
+     **/
+    const head = bot.entity.position.offset(0, 2, 0).floored();
+    let cover = 0;
+    for (let y = head.y; y < 320 && cover < min_cover; y++) {
+        const block = bot.blockAt(new Vec3(head.x, y, head.z), false);
+        if (block?.boundingBox === 'block' && !/leaves|log|glass/.test(block.name)) cover++;
+    }
+    return cover >= min_cover;
 }
 
 export function getBiomeName(bot) {

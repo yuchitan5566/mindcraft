@@ -130,7 +130,9 @@ export class Prompter {
             
             // Wait for both examples to load before proceeding
             await Promise.all([
-                this.convo_examples.load(this.profile.conversation_examples),
+                // examples of blocked commands would teach the model to use them
+                this.convo_examples.load(this.profile.conversation_examples.filter(
+                    example => !settings.blocked_actions.some(name => example.some(turn => turn.content.includes(name + '(') || turn.content.endsWith(name))))),
                 this.coding_examples.load(this.profile.coding_examples),
                 this.skill_libary.initSkillLibrary()
             ]).catch(error => {

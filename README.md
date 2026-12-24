@@ -27,7 +27,7 @@ This repository is the backend: a fork of [mindcraft](https://github.com/mindcra
 
 **Web pages are disabled.** The control server answers every web request except `GET /queue`, including the original admin web UI, with 404; besides that, only socket.io connections (chat room and bot processes) work. Agents are started and stopped by restarting the control server.
 
-**The bot handles chat room instructions one at a time, highest token first.** Instructions wait in a queue in the control server's memory (lost on restart). The control server sends the next one only after the bot has finished the previous one; an empty queue is checked again every 5 seconds. The original behavior of dropping an answer in progress when a newer message arrives, and answering all of them together, is removed. The bot's prompt asks it to start each reply with the chat room user it is reacting to. Messages typed in the Minecraft game itself bypass the queue.
+**The bot handles chat room instructions one at a time, highest token first.** Instructions wait in a queue in the control server's memory (lost on restart). The control server sends the next one only after the bot has finished the previous one; an empty queue is checked again every 5 seconds. The original behavior of dropping an answer in progress when a newer message arrives, and answering all of them together, is removed. While the bot works on an instruction, the game shows the chat room user and the instruction (title, boss bar) and highlights its replies, if the world allows commands (`src/agent/stream_show.js`). Messages typed in the Minecraft game itself bypass the queue.
 
 **An empty queue runs the default instruction.** `default_instruction` in `settings.js` (empty = none) is sent to the bot like any other instruction whenever the queue is empty, and again every time the bot finishes it while the queue stays empty (with the same 5-second check). A chat room instruction arriving meanwhile stops it at once.
 
@@ -45,7 +45,7 @@ This repository is the backend: a fork of [mindcraft](https://github.com/mindcra
 
 - **Repository**: `develop` is pushed to the public fork github.com/yuchitan5566/mindcraft (`origin`); the original project is `upstream`. Keep business secrets and company details (keys, IPs) out of committed files.
 - **Verified by running** (`npm run start:mock`, simulated chat room users): `room-message` broadcast to four clients, all refusals, the instruction queue order (highest token first, ties by arrival) and one-at-a-time handling, the mock AI model, and 404 for web pages.
-- **Not yet verified**: anything through ngrok (chat-only connections, `policy.yml`, the browser warning page), the "Reacting to" prompt with real Gemini, refusal of other browser origins, and reconnection after a control server restart.
+- **Not yet verified**: anything through ngrok (chat-only connections, `policy.yml`, the browser warning page), refusal of other browser origins, and reconnection after a control server restart.
 - **Test chat room** (`../mindcraft-chat`): not under git; still sends messages without `type`, so the control server refuses them until it is updated.
 - **Expected install warning**: patch-package reports a version mismatch for `minecraft-data`; the patch still applies. It cannot be pinned to the patch's version because mineflayer 4.33.0 needs a newer `minecraft-data`.
 - **Known risk left as is**: with `speak` on and the `system` voice, the agent's text is passed to a shell command. Keep `speak` off.

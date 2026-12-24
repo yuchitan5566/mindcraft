@@ -13,6 +13,7 @@ import convoManager from './conversation.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { addBrowserViewer } from './vision/browser_viewer.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
+import { StreamShow } from './stream_show.js';
 import settings from './settings.js';
 import { Task } from './tasks/tasks.js';
 import { speak } from './speak.js';
@@ -64,6 +65,8 @@ export class Agent {
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
+        this.show = new StreamShow(this);
+        this.show.init();
         
         // Connection Handler
         const onDisconnect = (event, reason) => {
@@ -118,6 +121,7 @@ export class Agent {
                 
                 console.log(`${this.name} spawned.`);
                 this.clearBotLogs();
+                await this.show.start();
               
                 this._setupEventHandlers(save_data, init_message);
                 this.startEvents();
@@ -314,6 +318,7 @@ export class Agent {
 
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
+        let gave_up = false; // a skill hit its time limit, so the instruction counts as finished
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
             let history = this.history.getHistory();
@@ -339,6 +344,12 @@ export class Agent {
                 }
 
                 if (checkInterrupt()) break;
+                if (gave_up && isAction(command_name)) {
+                    // only say it, do not start another attempt
+                    const last_words = res.substring(0, res.indexOf(command_name)).trim();
+                    if (last_words.length > 0) this.routeResponse(source, last_words);
+                    break;
+                }
                 this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command_name));
 
                 if (settings.show_command_syntax === "full") {
@@ -363,6 +374,7 @@ export class Agent {
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
                 used_command = true;
+                if (typeof execute_res === 'string' && execute_res.includes('counts as finished')) gave_up = true;
 
                 if (execute_res)
                     this.history.add('system', execute_res);
@@ -383,6 +395,9 @@ export class Agent {
 
     async routeResponse(to_player, message) {
         if (this.shut_up) return;
+        // viewers do not know what "the system" is, and the viewer's name is shown next to the reply
+        message = message.replace(/^\s*(?:(?:reacting|responding|replying) to\s+[^:：,，!！]{1,40}|(?:對|回應|回覆)\s*(?:系統|system)[^:：,，]{0,8})[:：,，!！]\s*/i, '');
+        if (message.trim().length === 0) return;
         let self_prompt = to_player === 'system' || to_player === this.name;
         if (self_prompt && this.last_sender) {
             // this is for when the agent is prompted by system while still in conversation
@@ -396,12 +411,12 @@ export class Agent {
         }
         else {
             // otherwise, use open chat
-            this.openChat(message);
+            this.openChat(message, true);
             // note that to_player could be another bot, but if we get here the conversation has ended
         }
     }
 
-    async openChat(message) {
+    async openChat(message, is_reply=false) {
         let to_translate = message;
         let remaining = '';
         let command_name = containsCommand(message);
@@ -423,7 +438,7 @@ export class Agent {
             if (settings.speak) {
                 speak(to_translate, this.prompter.profile.speak_model);
             }
-            if (settings.chat_ingame) {this.bot.chat(message);}
+            if (settings.chat_ingame && !(is_reply && this.show.reply(message))) {this.bot.chat(message);}
             sendOutputToServer(this.name, message);
         }
     }
