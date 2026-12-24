@@ -22,7 +22,7 @@ Send and receive use the same event and format:
 { from: 'Amy', message: 'build a house', type: 'instruction', token: 30 }
 ```
 
-- `type`: `'chat'` (just chat) or `'instruction'` (sent to the bot)
+- `type`: `'chat'` (just chat), `'instruction'` (sent to the bot) or `'effect'` (see below)
 - `token`: tokens spent; the bot handles the highest first. Always `0` for chat.
 - `message`: at most 500 characters, no `!` followed by a word (e.g. `!restart`, a bot command)
 
@@ -43,6 +43,20 @@ socket.on('room-message', ({ from, message, type, token }) => {
 ```
 
 Everyone gets every message, including the sender. Show messages only from here.
+
+## Game effects
+
+An effect changes the game around the bot at once. It does not go into the queue and does not change the bot's instruction.
+
+```js
+socket.emit('room-message', { from: 'Amy', type: 'effect', effect: 'tnt', token: 100 }, callback)
+// everyone receives: { from: 'Amy', message: '放 TNT', type: 'effect', effect: 'tnt', token: 100 }
+```
+
+- `token` must be `100`. The server sets `message`.
+- Spend the tokens only after `{ success: true }`: an effect can fail (the bot is not in the game, no house to tear down, ...). Then nobody receives a message.
+- Destroy: `tnt`, `flatten`, `demolish`, `slime`, `rain`, `cobweb`, `monsters`
+- Resource: `heal`, `food`, `grass`, `drops`, `moss`
 
 ## Queue: `GET /queue`
 

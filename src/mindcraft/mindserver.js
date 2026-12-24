@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
 import { readFileSync } from 'fs';
+import { EFFECTS, EFFECT_TOKEN } from '../utils/game_effects.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Mindserver is:
@@ -48,6 +49,17 @@ function sendAndWait(socket, data, giveUp) {
         socket.once('disconnect', end);
         socket.emit('send-message', data, end);
     });
+}
+
+// Tells the bot to run a game effect now, whatever it is working on. Resolves to { success, error }.
+async function sendEffect(from, effect) {
+    const running = Object.values(agent_connections).filter(conn => conn.in_game && conn.socket);
+    if (running.length !== 1) return { success: false, error: 'AI 實況主還沒進入遊戲' };
+    try {
+        return await running[0].socket.timeout(5000).emitWithAck('game-effect', { from, effect });
+    } catch {
+        return { success: false, error: 'AI 實況主沒有回應，請稍後再試' };
+    }
 }
 
 // Sends one instruction at a time: the highest token first (equal tokens: earliest first),
@@ -378,19 +390,25 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
 			}
 		});
 
-        // Chat room: every message is broadcast; instructions also go into the queue for the bot
-        socket.on('room-message', (data, callback) => {
+        // Chat room: every message is broadcast; instructions also go into the queue for the bot,
+        // effects change the game at once
+        socket.on('room-message', async (data, callback) => {
             const reply = typeof callback === 'function' ? callback : () => {};
             const from = typeof data?.from === 'string' ? data.from.trim() : '';
-            const message = typeof data?.message === 'string' ? data.message.trim() : '';
             const type = data?.type;
-            if (type !== 'chat' && type !== 'instruction') {
-                reply({ success: false, error: "The type must be 'chat' or 'instruction'." });
+            const effect = type === 'effect' && Object.hasOwn(EFFECTS, data.effect) ? data.effect : null;
+            const message = effect ? EFFECTS[effect].label : typeof data?.message === 'string' ? data.message.trim() : '';
+            if (type !== 'chat' && type !== 'instruction' && !effect) {
+                reply({ success: false, error: "The type must be 'chat', 'instruction' or 'effect' (with a known effect)." });
                 return;
             }
-            const token = type === 'instruction' ? data?.token : 0;
+            const token = type === 'chat' ? 0 : data?.token;
             if (typeof token !== 'number' || !Number.isFinite(token) || token < 0) {
                 reply({ success: false, error: 'The token must be a number of 0 or more.' });
+                return;
+            }
+            if (effect && token !== EFFECT_TOKEN) {
+                reply({ success: false, error: `An effect costs ${EFFECT_TOKEN} tokens.` });
                 return;
             }
             // the bot treats 'system' as its own internal prompt and bot names as other bots
@@ -410,6 +428,13 @@ export function createMindServer(host_public = false, port = 8080, frontend_orig
             const command = message.match(/!\w+/);
             if (command) {
                 reply({ success: false, error: `Commands like '${command[0]}' are not allowed.` });
+                return;
+            }
+            if (effect) {
+                // shown in the chat room only if it worked, so that nobody pays for nothing
+                const result = await sendEffect(from, effect);
+                if (result?.success) io.emit('room-message', { from, message, type, token, effect });
+                reply(result?.success ? { success: true } : { success: false, error: result?.error || 'The effect failed.' });
                 return;
             }
             if (type === 'chat') {

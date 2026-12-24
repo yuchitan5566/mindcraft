@@ -74,6 +74,18 @@ class MindServerProxy {
             if (typeof done === 'function') done();
         });
 
+        // a chat room user bought an effect: change the world, but do not disturb the bot's instruction
+        this.socket.on('game-effect', ({ from, effect }, callback) => {
+            let error;
+            try {
+                error = this.agent.show ? this.agent.show.startEffect(from, effect) : 'AI 實況主還沒進入遊戲';
+            } catch (err) {
+                console.error('Game effect failed:', err);
+                error = '遊戲效果執行失敗';
+            }
+            callback(error ? { success: false, error } : { success: true });
+        });
+
         // the control server stops the default instruction when a chat room instruction arrives;
         // shut_up ends the bot's reply loop (reset by the next message), actions.stop() ends the running action
         this.socket.on('stop-instruction', async () => {

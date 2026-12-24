@@ -1,5 +1,6 @@
 import settings from './settings.js';
 import * as world from './library/world.js';
+import { EFFECTS, EFFECT_TOKEN } from '../utils/game_effects.js';
 
 const BAR = 'charlie:task';
 const COMMAND_GAP_MS = 100;
@@ -98,6 +99,30 @@ export class StreamShow {
         this.command(`bossbar set ${BAR} name ${JSON.stringify({ text: `★ 正在執行 ${this.viewer} 的指令：${text}`, color: 'gold', bold: true })}`);
         this.command(`bossbar set ${BAR} players @a`);
         this.command(`bossbar set ${BAR} visible true`);
+    }
+
+    // A chat room user bought an effect. It changes the world around the bot at once; the bot keeps working on its
+    // instruction. Returns why it cannot be used, or null.
+    startEffect(from, name) {
+        const bot = this.agent.bot;
+        const effect = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : null;
+        if (!effect) return '沒有這個選項';
+        if (!this.allowed) return '遊戲沒有開放指令權限，現在不能使用';
+        if (!bot.entity || !(bot.health > 0)) return `${this.agent.name} 正在重生，請稍後再試`;
+        const problem = effect.check?.(bot);
+        if (problem) return problem;
+
+        const viewer = short(plain(from));
+        const is_bad = effect.kind === 'destroy';
+        this.command(`title @a times 5 50 10`);
+        this.command(`title @a subtitle ${JSON.stringify({ text: `${viewer} 花了 ${EFFECT_TOKEN} token`, color: 'white' })}`);
+        this.command(`title @a title ${JSON.stringify({ text: effect.label, color: is_bad ? 'red' : 'green', bold: true })}`);
+        this.command(`execute as @a at @s run playsound ${is_bad ? 'entity.wither.spawn' : 'entity.player.levelup'} master @s ~ ~ ~ 0.5`);
+        // absolute positions: the bot may walk on while the commands are sent
+        for (const command of effect.commands(bot, bot.entity.position.floored(), viewer)) this.command(command);
+        // the AI model reads this with the result of its next action
+        if (bot.modes) bot.modes.behavior_log += `A viewer used a game effect: ${effect.note}. Keep working on your instruction.\n`;
+        return null;
     }
 
     endInstruction() {
