@@ -34,7 +34,7 @@ const settings = {
     "starting_items": { "torch": 64, "diamond_pickaxe": 1, "diamond_axe": 1, "diamond_shovel": 1, "diamond_sword": 1, "fishing_rod": 1, "cooked_beef": 32 }, // given with /give when the bot joins or respawns; needs a world that allows commands; {} = none
     "only_chat_with": [], // users that the bots listen to and send general messages to. if empty it will chat publicly
 
-    "speak": false,
+    "speak": true,
     // allows all bots to speak through text-to-speech. 
     // specify speech model inside each profile with format: {provider}/{model}/{voice}.
     // if set to "system" it will use basic system text-to-speech. 

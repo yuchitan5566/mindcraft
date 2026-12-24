@@ -15,5 +15,13 @@
         }
     },
 
+    "speak_model": {
+        "api": "google",
+        "model": "gemini-3.8-flash-tts",
+        "voice": "Brio",
+        "style": "friendly",
+        "suffix": "<Alnilam>"
+    },
+
     "cooldown": 2000
 }

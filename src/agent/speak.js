@@ -33,7 +33,7 @@ async function fetchRemoteAudio(txt, model) {
         return 'https://api.openai.com/v1';
     }
 
-    let prov, mdl, voice, url;
+    let prov, mdl, voice, url, style;
     if (typeof model === 'string') {
         [prov, mdl, voice] = model.split('/');
         url = getModelUrl(prov);
@@ -41,13 +41,16 @@ async function fetchRemoteAudio(txt, model) {
         prov = model.api;
         mdl = model.model;
         voice = model.voice;
+        style = model.style;
         url = model.url || getModelUrl(prov);
+        // a suffix goes only to the voice model, never to the chat
+        if (model.suffix) txt = `${txt} ${model.suffix}`;
     }
 
     if (prov === 'openai') {
         return gptTTSConfig.sendAudioRequest(txt, mdl, voice, url);
     } else if (prov === 'google') {
-        return geminiTTSConfig.sendAudioRequest(txt, mdl, voice, url);
+        return geminiTTSConfig.sendAudioRequest(txt, mdl, voice, url, style);
     }
     else {
         throw new Error(`TTS Provider ${prov} is not supported.`);

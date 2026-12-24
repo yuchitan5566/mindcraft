@@ -425,7 +425,8 @@ export class Agent {
             to_translate = to_translate.substring(0, translate_up_to);
             remaining = message.substring(translate_up_to);
         }
-        message = (await handleTranslation(to_translate)).trim() + " " + remaining;
+        const translated = (await handleTranslation(to_translate)).trim();
+        message = translated + " " + remaining;
         // newlines are interpreted as separate chats, which triggers spam filters. replace them with spaces
         message = message.replaceAll('\n', ' ');
 
@@ -436,7 +437,8 @@ export class Agent {
         }
         else {
             if (settings.speak) {
-                speak(to_translate, this.prompter.profile.speak_model);
+                // speak the translated text (settings.language), so the voice matches the chat
+                speak(translated, this.prompter.profile.speak_model);
             }
             if (settings.chat_ingame && !(is_reply && this.show.reply(message))) {this.bot.chat(message);}
             sendOutputToServer(this.name, message);
