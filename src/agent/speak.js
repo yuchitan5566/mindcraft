@@ -13,7 +13,8 @@ export function speak(text, speak_model) {
 
     const item = { text, model, audioData: null, ready: null };
 
-    if (model === 'system') {
+    // 'system', or { api: 'system', voice, rate }: the computer's built-in voice
+    if (model === 'system' || model.api === 'system') {
         // no preprocessing needed
         item.ready = Promise.resolve();
     } else {
@@ -43,14 +44,23 @@ async function fetchRemoteAudio(txt, model) {
         voice = model.voice;
         style = model.style;
         url = model.url || getModelUrl(prov);
-        // a suffix goes only to the voice model, never to the chat
-        if (model.suffix) txt = `${txt} ${model.suffix}`;
     }
 
     if (prov === 'openai') {
         return gptTTSConfig.sendAudioRequest(txt, mdl, voice, url);
     } else if (prov === 'google') {
-        return geminiTTSConfig.sendAudioRequest(txt, mdl, voice, url, style);
+        // a list of models is tried in order for every sentence; the first one that returns audio is used
+        // (each model has its own rate limit)
+        const models = Array.isArray(mdl) ? mdl : [mdl];
+        for (const m of models) {
+            try {
+                const audio = await geminiTTSConfig.sendAudioRequest(txt, m, voice, url, style);
+                if (audio) return audio;
+            } catch (err) {
+                console.warn(`Gemini TTS: ${m} failed:`, err.message);
+            }
+        }
+        return null;
     }
     else {
         throw new Error(`TTS Provider ${prov} is not supported.`);
@@ -85,7 +95,22 @@ async function processQueue() {
         return;
     }
 
-    if (model === 'system') {
+    if ((model === 'system' || model.api === 'system') && isMac) {
+        // macOS: the text reaches `say` through stdin, never through a shell or as an argument,
+        // so chat text cannot run commands or be read as a `say` option
+        const args = [];
+        if (model.voice) args.push('-v', model.voice);
+        if (model.rate) args.push('-r', String(model.rate));
+        const player = spawn('say', args, { stdio: ['pipe', 'ignore', 'ignore'] });
+        player.on('error', err => console.error('TTS error', err));
+        player.on('close', () => {
+            isSpeaking = false;
+            processQueue();
+        });
+        // prefix: embedded speech commands for every sentence, e.g. "[[pbas +6]]" for a higher pitch
+        player.stdin.end(model.prefix ? `${model.prefix} ${txt}` : txt);
+    }
+    else if (model === 'system' || model.api === 'system') {
         // system TTS
         const cmd = isWin
             ? `powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; \

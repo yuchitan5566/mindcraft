@@ -120,7 +120,8 @@ export class Gemini {
 
 const sendAudioRequest = async (text, model, voice, url, style) => {
     // Gemini 3.8 TTS uses the Interactions API: the delivery style is a separate field,
-    // and the reply is already a WAV file (24 kHz mono 16-bit) in base64
+    // and the reply is already a WAV file (24 kHz mono 16-bit) in base64.
+    // style goes only to 3.8 models; older models get the plain text.
     if (model.startsWith('gemini-3.8')) {
         const content = { type: 'text', text };
         if (style) content.annotations = [{ type: 'speech_metadata', style }];

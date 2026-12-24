@@ -48,7 +48,7 @@ This repository is the backend: a fork of [mindcraft](https://github.com/mindcra
 - **Not yet verified**: anything through ngrok (chat-only connections, `policy.yml`, the browser warning page), refusal of other browser origins, and reconnection after a control server restart.
 - **Test chat room** (`../mindcraft-chat`): not under git; still sends messages without `type`, so the control server refuses them until it is updated.
 - **Expected install warning**: patch-package reports a version mismatch for `minecraft-data`; the patch still applies. It cannot be pinned to the patch's version because mineflayer 4.33.0 needs a newer `minecraft-data`.
-- **Known risk left as is**: with `speak` on and the `system` voice, the agent's text is passed to a shell command. Keep `speak` off.
+- **Voice**: `speak` is on and the bot speaks the translated chat text with the macOS voice set in `andy.json` (`speak_model`: Meijia, rate 150). On macOS the text reaches `say` through stdin, never through a shell. On Windows and Linux the `system` voice still builds a shell command from the text, so keep `speak` off there.
 - **To do: ngrok IP restriction** (only company IPs may reach the control server)
   1. Confirm the free ngrok plan includes the `restrict-ips` traffic policy action; the free plan limits page does not say.
   2. Done: the company IPs are in `policy.yml`, which is git-ignored so they never reach this public repository; copy it to the computer running ngrok.

@@ -16,11 +16,9 @@
     },
 
     "speak_model": {
-        "api": "google",
-        "model": "gemini-3.8-flash-tts",
-        "voice": "Brio",
-        "style": "friendly",
-        "suffix": "<Alnilam>"
+        "api": "system",
+        "voice": "Meijia",
+        "rate": 150
     },
 
     "cooldown": 2000
