@@ -393,6 +393,11 @@ export class Agent {
         return used_command;
     }
 
+    // The bot got out of a place where it was trapped, which interrupted its instruction.
+    async continueAfterEscape() {
+        await this.handleMessage('system', '(AUTO MESSAGE) You were trapped and got out, which interrupted your last action. Continue the instruction from here in a different way: do not go back to the place where you were trapped.');
+    }
+
     async routeResponse(to_player, message) {
         if (this.shut_up) return;
         // viewers do not know what "the system" is, and the viewer's name is shown next to the reply

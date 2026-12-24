@@ -441,6 +441,25 @@ export function isUnderground(bot, min_cover=3) {
     return cover >= min_cover;
 }
 
+export function isInPit(bot, max_distance=5) {
+    /**
+     * Check if the bot is in a natural pit or shaft: walls of at least 2 blocks on all four sides. A house is not a pit.
+     * @param {Bot} bot - The bot to check.
+     * @param {number} max_distance - How far away the walls may be. Defaults to 5.
+     * @returns {boolean} - true if the bot is in a pit.
+     * @example
+     * let trapped = world.isInPit(bot);
+     **/
+    const feet = bot.entity.position.offset(0, 0.2, 0).floored();
+    const isWall = (block) => block?.boundingBox === 'block' && !/leaves|log|planks|door|glass|brick|cobble|wool|fence|stairs|slab/.test(block.name);
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => {
+        for (let i = 1; i <= max_distance; i++) {
+            if ([0, 1].every(y => isWall(bot.blockAt(feet.offset(dx * i, y, dz * i), false)))) return true;
+        }
+        return false;
+    });
+}
+
 export function getBiomeName(bot) {
     /**
      * Get the name of the biome the bot is in.

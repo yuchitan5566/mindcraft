@@ -1708,6 +1708,118 @@ export async function escapeStuck(bot, max_seconds=120) {
     return isFree();
 }
 
+export async function returnToOpenGround(bot, max_seconds=120) {
+    /**
+     * Get out of a pit, a cave or water: swim to the nearest shore, or dig a staircase up to the surface.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {number} max_seconds, when to give up. Defaults to 120.
+     * @returns {Promise<boolean>} true if the bot stands on dry land under the open sky, false otherwise.
+     * @example
+     * await skills.returnToOpenGround(bot);
+     **/
+    const start = bot.entity.position.clone();
+    const deadline = Date.now() + max_seconds * 1000;
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const isSolid = (block) => block && (block.boundingBox === 'block' || block.name === 'cobweb' || block.name === 'powder_snow');
+    const nameAt = (pos) => bot.blockAt(pos)?.name;
+    const isLava = (pos) => nameAt(pos) === 'lava';
+    const isWater = (pos) => ['water', 'bubble_column', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant'].includes(nameAt(pos));
+    const sides = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
+    const getFeet = () => bot.entity.position.offset(0, 0.2, 0).floored();
+    const inWater = () => isWater(getFeet()) || isWater(getFeet().offset(0, 1, 0)) || !!bot.entity.isInWater;
+    const isDone = () => !inWater() && bot.entity.onGround && !world.isUnderground(bot) && !world.isInPit(bot);
+    const isOver = () => isDone() || bot.interrupt_code || Date.now() > deadline;
+
+    // true if the space is clear afterwards
+    const clear = async (pos) => {
+        const block = bot.blockAt(pos);
+        if (!isSolid(block)) return !isLava(pos);
+        if (!block.diggable || sides.some(side => isLava(pos.offset(...side)))) return false;
+        try {
+            await bot.tool.equipForBlock(block).catch(() => {}); // no tool: use the hand
+            let timer;
+            const limit = new Promise(resolve => { timer = setTimeout(resolve, Math.min(20000, Math.max(0, deadline - Date.now()))); });
+            await Promise.race([bot.dig(block, true), limit]);
+            clearTimeout(timer);
+            if (isSolid(bot.blockAt(pos))) bot.stopDigging();
+        } catch (err) { /* checked below */ }
+        await sleep(50);
+        return !isSolid(bot.blockAt(pos)); // sand or gravel may have fallen in
+    };
+    // walk, jump or swim towards a point; true if the bot got there
+    const moveTo = async (target, jump, ms) => {
+        const flat_distance = () => Math.hypot(bot.entity.position.x - target.x, bot.entity.position.z - target.z);
+        const end = Math.min(deadline, Date.now() + ms);
+        bot.setControlState('forward', true);
+        while (Date.now() < end && flat_distance() > 0.3 && !bot.interrupt_code) {
+            await bot.lookAt(target.offset(0, 1.6, 0), true);
+            bot.setControlState('jump', jump || inWater());
+            await sleep(50);
+        }
+        bot.clearControlStates();
+        return flat_distance() <= 0.8;
+    };
+
+    bot.pathfinder.setGoal(null);
+    bot.stopDigging();
+    bot.clearControlStates();
+
+    const headings = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    let heading = Math.floor(Math.random() * headings.length);
+    let flat_steps = 0; // steps without getting higher
+    let shore_tries = 0;
+    while (!isOver()) {
+        if (inWater() && shore_tries < 3) {
+            shore_tries++;
+            const eye_y = bot.entity.position.y;
+            const shore = bot.findBlocks({ matching: block => block.boundingBox === 'block', maxDistance: 32, count: 4000 })
+                .filter(pos => pos.y >= eye_y - 2 && !isSolid(bot.blockAt(pos.offset(0, 1, 0))) && !isSolid(bot.blockAt(pos.offset(0, 2, 0)))
+                    && !isWater(pos.offset(0, 1, 0)) && !isLava(pos.offset(0, 1, 0)))
+                .slice(0, 20);
+            if (shore.length > 0) {
+                const goal = new pf.goals.GoalCompositeAny(shore.map(pos => new pf.goals.GoalBlock(pos.x, pos.y + 1, pos.z)));
+                await walkWithoutDigging(bot, goal, false, () => !inWater() && bot.entity.onGround, Math.min(deadline, Date.now() + 15000));
+                if (isOver()) break;
+                if (!inWater()) continue;
+                // the current is too strong or the bank too high: swim straight there, then dig into the bank
+                const { x, z } = shore[0].offset(0.5, 0, 0.5);
+                const dx = x - bot.entity.position.x, dz = z - bot.entity.position.z;
+                heading = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
+                await moveTo(new Vec3(x, bot.entity.position.y, z), true, 6000);
+                if (isOver()) break;
+            }
+        }
+
+        const [dx, dz] = headings[heading % headings.length];
+        const feet = getFeet();
+        await clear(feet); // cobwebs and blocks that fell on the bot
+        await clear(feet.offset(0, 1, 0));
+        const front = feet.offset(dx, 0, dz);
+        const climb = isSolid(bot.blockAt(front));
+        const has_floor = climb || inWater() || [-1, -2].some(y => isSolid(bot.blockAt(front.offset(0, y, 0))));
+        let moved = false;
+        if (has_floor && ![-1, 0, 1, 2].some(y => isLava(front.offset(0, y, 0)))) {
+            let open = await clear(front.offset(0, 1, 0));
+            if (climb) open = await clear(feet.offset(0, 2, 0)) && await clear(front.offset(0, 2, 0)) && open;
+            if (isOver()) break;
+            const from_y = feet.y;
+            if (open) moved = await moveTo(front.offset(0.5, climb ? 1 : 0, 0.5), climb, 1500);
+            await sleep(100);
+            flat_steps = getFeet().y > from_y ? 0 : flat_steps + 1;
+        }
+        // blocked, or an open cave without a wall to climb: try another direction
+        if (!moved || flat_steps >= 8) {
+            heading += 1 + Math.floor(Math.random() * 2);
+            flat_steps = 0;
+        }
+    }
+    bot.clearControlStates();
+    if (bot.interrupt_code) return false;
+    const pos = bot.entity.position.floored();
+    log(bot, isDone() ? `Got out, now at ${pos}.` : `Could not get out from ${start.floored()}, now at ${pos}.`);
+    return isDone();
+}
+
 export async function moveAwayFromEntity(bot, entity, distance=16) {
     /**
      * Move away from the given entity.

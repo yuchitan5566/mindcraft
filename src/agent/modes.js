@@ -120,14 +120,8 @@ const modes_list = [
             }
             const max_stuck_time = cur_dig_block?.name === 'obsidian' ? this.max_stuck_time * 2 : this.max_stuck_time;
             if (this.stuck_time > max_stuck_time) {
-                say(agent, '我卡住了！');
                 this.stuck_time = 0;
-                execute(this, agent, async () => {
-                    // never restart here: leaving the game breaks the spectator view of the live stream
-                    const free = await skills.escapeStuck(bot);
-                    if (free) say(agent, '我脫困了。');
-                    else if (!bot.interrupt_code) bot.modes.behavior_log += 'Still stuck. Stop the current instruction, tell the viewer, and wait for the next one.\n';
-                });
+                getFree(this, agent, '我卡住了！');
             }
             this.last_time = Date.now();
         },
@@ -135,6 +129,72 @@ const modes_list = [
             this.prev_location = null;
             this.stuck_time = 0;
             this.prev_dig_block = null;
+        }
+    },
+    {
+        name: 'going_in_circles',
+        description: 'Get out when the same things happen in the same small area without any result, for example in a pit or in water.',
+        interrupts: ['all'],
+        on: true,
+        active: false,
+        window: 30, // seconds
+        samples: [], // where the bot was, and whether it tried to get somewhere
+        water_since: null, // idle in water
+        seen: new Set(), // inventories and dug blocks: something new is progress
+        dug: [],
+        listening_to: new WeakSet(),
+        update: async function (agent) {
+            const bot = agent.bot;
+            const now = Date.now();
+            if (!this.listening_to.has(bot)) {
+                this.listening_to.add(bot);
+                bot.on('diggingCompleted', block => { if (block?.position) this.dug.push('dug ' + block.position); });
+            }
+            // floating bobs up and down, so also look right below
+            const in_water = !!bot.entity.isInWater || !bot.entity.onGround && bot.blockAt(bot.entity.position.offset(0, -0.6, 0))?.name === 'water';
+
+            // idle in water: the next instruction could not start well from there
+            if (!agent.isIdle() || !in_water) this.water_since = null;
+            else this.water_since ??= now;
+            if (this.water_since !== null && now - this.water_since > 10000) {
+                this.water_since = null;
+                this.samples = [];
+                getFree(this, agent, '先游上岸！', true);
+                return;
+            }
+
+            // torches do not count: they are placed all the time, also in a pit
+            const inventory = Object.entries(world.getInventoryCounts(bot)).filter(([name]) => name !== 'torch').sort().join();
+            let progress = false;
+            for (const thing of [inventory, ...this.dug.splice(0)]) {
+                if (this.seen.has(thing)) continue;
+                if (this.seen.size > 5000) this.seen.clear();
+                this.seen.add(thing);
+                progress = true;
+            }
+            const fighting = bot.pvp?.target || now - bot.lastDamageTime < 3000 && !in_water;
+            if (progress || fighting || agent.actions.currentActionLabel === 'action:followPlayer') {
+                this.samples = [];
+                return;
+            }
+
+            const { x, y, z } = bot.entity.position;
+            // jumping around in a pit or cave also counts, even without a path; in the open it may be a dance
+            const last = this.samples.at(-1);
+            const moved = last && Math.abs(x - last.x) + Math.abs(y - last.y) + Math.abs(z - last.z) > 0.2;
+            const trying = !agent.isIdle() && (in_water || !!bot.pathfinder.goal || !!bot.targetDigBlock
+                || moved && (world.isInPit(bot) || world.isUnderground(bot)));
+            this.samples.push({ time: now, x, y, z, trying });
+            if (now - this.samples[0].time < this.window * 1000) return;
+            while (now - this.samples[0].time > this.window * 1000 + 1000) this.samples.shift();
+            const size = (axis) => Math.max(...this.samples.map(s => s[axis])) - Math.min(...this.samples.map(s => s[axis]));
+            const small_area = size('x') < 10 && size('z') < 10 && size('y') < 8;
+            const often_trying = this.samples.filter(s => s.trying).length > this.samples.length * 0.4;
+            // not while the AI model is thinking: its next command would interrupt the escape
+            if (small_area && often_trying && !agent.isIdle()) {
+                this.samples = [];
+                getFree(this, agent, '咦，我一直在原地打轉，換個方法！');
+            }
         }
     },
     {
@@ -317,6 +377,50 @@ const modes_list = [
         update: function (agent) { /* do nothing */ }
     }
 ];
+
+// The bot is trapped. The first time: get to open ground, then go on with the instruction.
+// Again near the same place within 5 minutes, or no way out: give up the instruction, so that the next one can start.
+// Never restart here: leaving the game breaks the spectator view of the live stream.
+const RETRY_MS = 5 * 60 * 1000;
+const RETRY_DISTANCE = 32;
+let last_escape = null; // { time, position }
+async function getFree(mode, agent, message, was_idle=false) {
+    const bot = agent.bot;
+    if (agent.self_prompter.isActive())
+        agent.self_prompter.stopLoop();
+    const position = bot.entity.position.clone();
+    let give_up = !was_idle && last_escape !== null && Date.now() - last_escape.time < RETRY_MS
+        && last_escape.position.distanceTo(position) < RETRY_DISTANCE;
+    if (!was_idle) last_escape = { time: Date.now(), position };
+    say(agent, message);
+    mode.active = true;
+    let done;
+    // the instruction queue waits for this, so that no instruction interrupts the escape
+    agent.escape = new Promise(resolve => { done = resolve; });
+    let free = false;
+    try {
+        await agent.actions.runAction(`mode:${mode.name}`, async () => {
+            const needs_way_out = () => bot.entity.isInWater || world.isUnderground(bot) || world.isInPit(bot);
+            if (needs_way_out()) free = await skills.returnToOpenGround(bot, 90);
+            else free = await skills.escapeStuck(bot, 45);
+            // a long climb that is not finished yet is good enough
+            free ||= !bot.entity.isInWater && bot.entity.position.distanceTo(position) > 10;
+        }, { timeout: -1 });
+    } catch (err) {
+        console.error('Escape failed:', err);
+    }
+    mode.active = false;
+    agent.escape = null;
+    if (!was_idle) {
+        if (!free) give_up = true;
+        if (give_up) last_escape = null;
+        say(agent, give_up ? '這個任務先跳過，換下一個！' : '我脫困了，繼續！');
+    }
+    const resume = !was_idle && !give_up && !agent.shut_up;
+    done({ resume });
+    if (give_up) agent.shut_up = true; // ends the reply loop; the next instruction resets it
+    else if (resume && !agent.instruction_running) agent.continueAfterEscape();
+}
 
 async function execute(mode, agent, func, timeout=-1) {
     if (agent.self_prompter.isActive())

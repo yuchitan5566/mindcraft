@@ -64,12 +64,21 @@ class MindServerProxy {
         // done() tells the control server's instruction queue that this message is fully handled
         this.socket.on('send-message', async (data, done) => {
             const is_viewer = data.from !== 'system'; // 'system' = the default instruction
+            await this.agent.escape; // the bot is trapped: let it get out first
+            this.agent.instruction_running = true;
             try {
                 if (is_viewer) this.agent.show?.startInstruction(data.from, data.message);
                 await this.agent.respondFunc(data.from, data.message);
+                // getting trapped interrupts the instruction: go on with it afterwards
+                while (this.agent.escape) {
+                    const { resume } = await this.agent.escape;
+                    if (!resume || this.agent.shut_up) break;
+                    await this.agent.continueAfterEscape();
+                }
             } catch (error) {
                 console.error('Error: ', JSON.stringify(error, Object.getOwnPropertyNames(error)));
             }
+            this.agent.instruction_running = false;
             if (is_viewer) this.agent.show?.endInstruction();
             if (typeof done === 'function') done();
         });
@@ -91,7 +100,7 @@ class MindServerProxy {
         this.socket.on('stop-instruction', async () => {
             console.log('Stopping the default instruction: a chat room instruction arrived');
             this.agent.shut_up = true;
-            await this.agent.actions.stop();
+            if (!this.agent.escape) await this.agent.actions.stop();
         });
 
         this.socket.on('get-full-state', (callback) => {
