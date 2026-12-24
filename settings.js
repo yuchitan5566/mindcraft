@@ -33,7 +33,7 @@ const settings = {
     "default_instruction": "建造兩層樓的房子，三個房間，要有聖誕氣息的裝潢", // sent to the bot whenever the instruction queue is empty; empty = none
     "only_chat_with": [], // users that the bots listen to and send general messages to. if empty it will chat publicly
 
-    "speak": false,
+    "speak": true,
     // allows all bots to speak through text-to-speech. 
     // specify speech model inside each profile with format: {provider}/{model}/{voice}.
     // if set to "system" it will use basic system text-to-speech. 
