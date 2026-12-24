@@ -91,20 +91,6 @@ export class Prompter {
             this.embedding_model = createModel({api: chat_model_profile.api});
         }
 
-        // Mock mode never calls an AI model: every reply is "Hello <sender of the latest chat message>".
-        // Examples and the skill library skip embeddings when the embedding model is null.
-        if (settings.mock_minecraft) {
-            const mock_model = {
-                sendRequest: async (turns) => {
-                    await new Promise(resolve => setTimeout(resolve, 1000)); // simulate the model thinking
-                    const last_user = [...turns].reverse().find(turn => turn.role === 'user');
-                    return `Hello ${last_user ? last_user.content.split(':')[0] : 'there'}`;
-                },
-            };
-            this.chat_model = this.code_model = this.vision_model = mock_model;
-            this.embedding_model = null;
-        }
-
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
         mkdirSync(`./bots/${name}`, { recursive: true });
         writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4), (err) => {

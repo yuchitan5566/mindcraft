@@ -2,14 +2,16 @@
     "name": "Charlie",
 
     "model": {
-        "model": "openrouter/anthropic/claude-sonnet-5.6",
+        "model": "bedrock/global.anthropic.claude-opus-5-5",
+        "url": "https://bedrock-runtime.ap-northeast-1.amazonaws.com",
         "params": {
             "max_tokens": 4096
         }
     },
 
     "code_model": {
-        "model": "openrouter/anthropic/claude-sonnet-5.6",
+        "model": "bedrock/global.anthropic.claude-opus-5-5",
+        "url": "https://bedrock-runtime.ap-northeast-1.amazonaws.com",
         "params": {
             "max_tokens": 16000
         }
