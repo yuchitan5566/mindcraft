@@ -4,8 +4,9 @@ import { strictFormat } from '../utils/text.js';
 
 export class OpenRouter {
     static prefix = 'openrouter';
-    constructor(model_name, url) {
+    constructor(model_name, url, params) {
         this.model_name = model_name;
+        this.params = params; // [hackathon patch] 允許 profile 傳入 max_tokens 等參數
 
         let config = {};
         config.baseURL = url || 'https://openrouter.ai/api/v1';
@@ -21,7 +22,7 @@ export class OpenRouter {
         this.openai = new OpenAIApi(config);
     }
 
-    async sendRequest(turns, systemMessage, stop_seq='*') {
+    async sendRequest(turns, systemMessage, stop_seq='***') {
         let messages = [{ role: 'system', content: systemMessage }, ...turns];
         messages = strictFormat(messages);
 
@@ -29,13 +30,29 @@ export class OpenRouter {
         const pack = {
             model: this.model_name,
             messages,
-            stop: stop_seq
+            stop: stop_seq,
+            ...(this.params || {})
         };
 
         let res = null;
         try {
             console.log('Awaiting openrouter api response...');
-            let completion = await this.openai.chat.completions.create(pack);
+            // [hackathon patch] 遇到 429（速率限制）時等待後重試，最多 3 次
+            let completion = null;
+            const MAX_RETRIES = 3;
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    completion = await this.openai.chat.completions.create(pack);
+                    break;
+                } catch (e) {
+                    if (e?.status !== 429 || attempt >= MAX_RETRIES) throw e;
+                    const headers = e?.headers;
+                    const retryAfter = parseFloat(typeof headers?.get === 'function' ? headers.get('retry-after') : headers?.['retry-after']);
+                    const waitSec = Number.isFinite(retryAfter) ? Math.ceil(retryAfter) + 1 : 10 * (attempt + 1);
+                    console.warn(`OpenRouter 429 rate limit, retrying in ${waitSec}s (attempt ${attempt + 1}/${MAX_RETRIES})`);
+                    await new Promise(r => setTimeout(r, waitSec * 1000));
+                }
+            }
             if (!completion?.choices?.[0]) {
                 console.error('No completion or choices returned:', completion);
                 return 'No response received.';

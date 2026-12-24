@@ -8,6 +8,14 @@ const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_
 const useDelay = blockPlaceDelay > 0;
 
 export function log(bot, message) {
+    /**
+     * Log a message to the code output, so you can read the result after the code finishes.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {string} message, the message to log.
+     * @returns {void}
+     * @example
+     * skills.log(bot, "Finished the first wall.");
+     **/
     bot.output += message + '\n';
 }
 
@@ -2091,3 +2099,129 @@ export async function useToolOn(bot, toolName, targetName) {
     log(bot, `Used ${toolName} on ${block.name}.`);
     return true;
  }
+
+// Finds a dry spot next to open water: { stand, target } or null.
+function findFishingSpot(bot) {
+    const isOpenWater = (pos) => {
+        const block = bot.blockAt(pos);
+        return block?.name === 'water' && bot.blockAt(pos.offset(0, 1, 0))?.name === 'air';
+    };
+    const canStand = (pos) => {
+        const isFree = (p) => {
+            const block = bot.blockAt(p);
+            return block?.boundingBox === 'empty' && block.name !== 'water' && block.name !== 'lava';
+        };
+        return bot.blockAt(pos.offset(0, -1, 0))?.boundingBox === 'block' && isFree(pos) && isFree(pos.offset(0, 1, 0));
+    };
+
+    const waters = bot.findBlocks({ matching: mc.getBlockId('water'), maxDistance: 64, count: 2000 });
+    for (const target of waters) { // nearest first
+        // a 3x3 water surface, so that the bobber still lands in water when the cast is a bit off
+        let open = true;
+        for (let x = -1; x <= 1 && open; x++) {
+            for (let z = -1; z <= 1 && open; z++) {
+                open = isOpenWater(target.offset(x, 0, z));
+            }
+        }
+        if (!open) continue;
+
+        let best = null;
+        for (let x = -4; x <= 4; x++) {
+            for (let z = -4; z <= 4; z++) {
+                const reach = Math.hypot(x, z);
+                if (reach < 2 || reach > 4.5) continue;
+                for (let y = 1; y <= 2; y++) {
+                    const stand = target.offset(x, y, z);
+                    if (!canStand(stand)) continue;
+                    // nothing solid between the eyes and the water
+                    const eyes = stand.offset(0.5, 1.62, 0.5);
+                    const surface = target.offset(0.5, 0.9, 0.5);
+                    let clear = true;
+                    for (let i = 1; i < 10 && clear; i++) {
+                        const point = eyes.plus(surface.minus(eyes).scaled(i / 10));
+                        clear = bot.blockAt(point.floored())?.boundingBox === 'empty';
+                    }
+                    const distance = bot.entity.position.distanceTo(stand);
+                    if (clear && (!best || distance < best.distance)) best = { stand, target, distance };
+                }
+            }
+        }
+        if (best) return best;
+    }
+    return null;
+}
+
+export async function goFishing(bot, num=1) {
+    /**
+     * Go to the nearest water and fish with a fishing rod. Crafts a fishing rod if the bot has none but has the materials.
+     * Stops after the given number of catches or after 4 minutes.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {number} num, the number of items to catch. Defaults to 1.
+     * @returns {Promise<boolean>} true if at least one item was caught, false otherwise.
+     * @example
+     * await skills.goFishing(bot, 3);
+     **/
+    const MAX_FISHING_MS = 4 * 60 * 1000; // shorter than the 5 minutes the chat room queue waits for one instruction
+    const MAX_BITE_MS = 45 * 1000; // a bite normally takes 5-35 seconds; after that the cast probably missed the water
+    const deadline = Date.now() + MAX_FISHING_MS;
+    const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const countItems = () => bot.inventory.items().reduce((sum, item) => sum + (item.name === 'fishing_rod' ? 0 : item.count), 0);
+    const hasRod = () => bot.game.gameMode === 'creative' || bot.inventory.items().some(item => item.name === 'fishing_rod');
+
+    if (!hasRod()) {
+        await craftRecipe(bot, 'fishing_rod', 1);
+        if (!hasRod()) {
+            log(bot, `Cannot fish without a fishing_rod. It needs 3 stick and 2 string (from spiders or cobwebs).`);
+            return false;
+        }
+    }
+
+    const spot = findFishingSpot(bot);
+    if (!spot) {
+        log(bot, `Could not find a good place to fish within 64 blocks.`);
+        return false;
+    }
+    await goToPosition(bot, spot.stand.x + 0.5, spot.stand.y, spot.stand.z + 0.5, 0.5);
+    if (bot.interrupt_code) return false;
+    if (bot.entity.position.distanceTo(spot.stand.offset(0.5, 0, 0.5)) > 2) {
+        log(bot, `Could not reach the water to fish.`);
+        return false;
+    }
+
+    bot.modes.pause('unstuck'); // waiting for a bite is not being stuck
+    let caught = 0;
+    while (caught < num && Date.now() < deadline && !bot.interrupt_code) {
+        if (!hasRod()) {
+            log(bot, `The fishing_rod broke.`);
+            break;
+        }
+        if (bot.heldItem?.name !== 'fishing_rod' && !await equip(bot, 'fishing_rod')) break;
+        await bot.lookAt(spot.target.offset(0.5, 0.9, 0.5), true);
+
+        const before = countItems();
+        let result = null;
+        bot.fish().then(() => { result = 'bite'; }, () => { result = 'cancelled'; });
+        const castEnd = Math.min(Date.now() + MAX_BITE_MS, deadline);
+        while (!result && Date.now() < castEnd && !bot.interrupt_code) {
+            await wait(100);
+        }
+        if (!result) {
+            bot.activateItem(); // reel in without a bite
+            await wait(500);
+            continue;
+        }
+        // the catch flies to the bot
+        for (let i = 0; i < 20 && countItems() <= before && !bot.interrupt_code; i++) {
+            await wait(100);
+        }
+        if (countItems() > before) caught++;
+        await wait(500);
+    }
+
+    if (caught === 0) {
+        log(bot, `Did not catch anything.`);
+        return false;
+    }
+    log(bot, `Caught ${caught} item${caught > 1 ? 's' : ''} while fishing.`);
+    return true;
+}

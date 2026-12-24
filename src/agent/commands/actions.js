@@ -489,6 +489,14 @@ export const actionsList = [
         })
     },
     {
+        name: '!goFishing',
+        description: 'Go to the nearest water and catch fish with a fishing rod. Crafts the rod if you have the materials. Use this for any request to fish.',
+        params: {'num': { type: 'int', description: 'The number of items to catch. Use 1 to 5.', domain: [1, Number.MAX_SAFE_INTEGER] }},
+        perform: runAsAction(async (agent, num) => {
+            await skills.goFishing(agent.bot, num);
+        }, false, 5) // 5 minute timeout
+    },
+    {
         name: '!useOn',
         description: 'Use (right click) the given tool on the nearest target of the given type.',
         params: {
